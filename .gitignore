@@ -22,6 +22,8 @@ bld/
 [Oo]bj/
 [Ll]og/
 [Ll]ogs/
+publish/
+
 
 # .NET Core
 project.lock.json
@@ -43,6 +45,8 @@ ScaffoldingReadMe.txt
 ~$*
 *~
 CodeCoverage/
+.vs/
+.vscode/
 
 # MSBuild Binary and Structured Log
 *.binlog

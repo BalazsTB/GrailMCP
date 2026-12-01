@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Library.MCP.csproj" />
+  <Project Path="../Library.MCP.Tests/Library.MCP.Tests.csproj" />
+</Solution>
