@@ -45,10 +45,23 @@ public class SolutionLoaderTests
     {
         var compilations = await _loader.LoadAsync(Path.Combine(FixturesDirectory, relativePath), CancellationToken.None);
 
-        var compilation = Assert.Single(compilations);
+        var compilation = Assert.Single(compilations).Compilation!;
         var batch = Assert.Single(SymbolExtractor.Extract(compilation), s => s.Name == "Batch");
         Assert.Equal("Splits a collection into batches of a fixed size. Useful for bulk database operations.", batch.Summary);
         Assert.Equal("System.Collections.Generic.IEnumerable", batch.ReceiverTypeKey);
+    }
+
+    [Fact]
+    public async Task LoadAsync_IncludesEvaluatedPagesAndResourcesWithTheirLogicalPaths()
+    {
+        var path = Path.Combine(FixturesDirectory, "ThemeKit", "ThemeKit.csproj");
+        var project = Assert.Single(await _loader.LoadAsync(path, CancellationToken.None));
+        Assert.Equal("ThemeKit", project.AssemblyName);
+        Assert.Equal(["CustomersView.xaml", "Themes/Dark.xaml", "Themes/Light.xaml", "Themes/Palette.xaml"],
+            project.XamlFiles.Select(f => f.LogicalPath).Order(StringComparer.Ordinal));
+        var linked = Assert.Single(project.XamlFiles, f => f.LogicalPath == "Themes/Dark.xaml");
+        Assert.Equal(Path.Combine(FixturesDirectory, "Shared", "DarkButtons.xaml"), linked.FilePath);
+        Assert.Equal("Palette.xaml", Path.GetFileName(Assert.Single(project.XamlFiles, f => f.LogicalPath == "Themes/Palette.xaml").FilePath));
     }
 
     private static Project AddProject(AdhocWorkspace workspace, string name, string assemblyName, Platform platform) =>

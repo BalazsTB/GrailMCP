@@ -1,5 +1,6 @@
 using System.Diagnostics;
-using Microsoft.CodeAnalysis;
+using System.Xml;
+using Library.MCP.DataModels;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -16,7 +17,7 @@ public sealed record IndexOptions(string SolutionPath, TimeSpan WaitTimeout);
 /// <summary>Builds the index on a background task when the host starts.</summary>
 public sealed class IndexProvider(
     IndexOptions options,
-    Func<string, CancellationToken, Task<IReadOnlyList<Compilation>>> loadCompilations,
+    Func<string, CancellationToken, Task<IReadOnlyList<LoadedProject>>> loadProjects,
     ILogger<IndexProvider> logger) : IIndexSource, IHostedService
 {
     private readonly TaskCompletionSource<LibraryIndex> _index = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -43,15 +44,33 @@ public sealed class IndexProvider(
         try
         {
             logger.LogInformation("Building the library index from {Path}.", options.SolutionPath);
-            var compilations = await loadCompilations(options.SolutionPath, cancellationToken);
-            var symbols = compilations.SelectMany(SymbolExtractor.Extract).ToList();
-            if (symbols.Count == 0)
+            var projects = await loadProjects(options.SolutionPath, cancellationToken);
+            var symbols = new List<LibrarySymbol>();
+            var xaml = new List<LibraryEntry>();
+            foreach (var project in projects)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (project.Compilation is { } compilation)
+                    symbols.AddRange(SymbolExtractor.Extract(compilation));
+                foreach (var file in project.XamlFiles)
+                {
+                    try
+                    {
+                        xaml.AddRange(await XamlExtractor.ReadAsync(project.AssemblyName, file, cancellationToken));
+                    }
+                    catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
+                    {
+                        logger.LogWarning("Skipping XAML file {Path}: {Message}", file.FilePath, ex.Message);
+                    }
+                }
+            }
+            if (symbols.Count == 0 && xaml.Count == 0)
                 throw new InvalidOperationException($"No public symbols found in {options.SolutionPath}.");
 
-            var index = new LibraryIndex(symbols);
+            var index = new LibraryIndex(symbols, xaml);
             logger.LogInformation(
                 "Library index ready: {Count} symbols in {Seconds:F1} s.",
-                index.Symbols.Count,
+                index.Entries.Count,
                 stopwatch.Elapsed.TotalSeconds);
             _index.TrySetResult(index);
         }

@@ -64,6 +64,7 @@ public class LibraryIndexTests
         };
 
     private static string[] Names(IEnumerable<LibrarySymbol> symbols) => symbols.Select(s => s.Name).ToArray();
+    private static string[] Names(IEnumerable<LibraryEntry> entries) => entries.Select(e => e.Name).ToArray();
 
     [Fact]
     public void Constructor_KeepsTheFirstSymbolOfEachId()

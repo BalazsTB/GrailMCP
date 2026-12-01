@@ -1,31 +1,53 @@
 # Library.MCP
 
-A local MCP server for a configurable C# library. It reads the library source
-with Roslyn and gives coding agents tools to find existing functionality before they write
-new code.
+A local MCP server for finding reusable C# APIs and WPF views, styles, templates
+and resources in a configured library. It builds one in-memory index at startup.
 
 The `Library.MCP/DataModels`, `Indexing` and `Tools` folders group code by
-responsibility, with C#-specific code in their `CSharp` subfolders. XAML
-indexing is not implemented yet; `Indexing/Xaml` is reserved for it.
+responsibility. Their `CSharp` and `Xaml` subfolders contain language-specific code.
 
 ## Tools
 
 | Tool | Use it to |
 |---|---|
-| `search_library(query, kind?, limit?)` | Find symbols by functionality or name. |
-| `get_symbol(name)` | Get the signature, documentation, modifiers, base types and source location of a symbol. |
+| `search_library(query, kind?, limit?)` | Find C# symbols or search WPF entries by key, view name, target/data type or dictionary path. |
+| `get_symbol(name)` | Get C# declaration details or a WPF entry’s type, key, source location and dictionary merge URI. |
 | `list_namespaces()` | List the namespaces and their number of public types. |
 | `get_namespace(namespaceName, offset?, limit?)` | List the public types in one namespace. |
 | `find_extension_methods(typeName)` | Find the extension methods that you can call on a type. For an indexed library type, this includes extensions of its base types and interfaces. For other types, the result lists `receiverTypes`, so you can check their base types and interfaces yourself. |
 | `get_type_members(typeName, includeInherited?)` | List the members of a type, including members inherited from indexed library base types. |
-| `get_source(name)` | Get the C# source of a declaration, including its doc comment (maximum 400 lines). |
+| `get_source(name)` | Get a C# declaration including its doc comment, or the original XAML element (maximum 400 lines). |
 
 The server indexes public types and their public, protected and protected internal members.
+
+### Reusing WPF resources
+
+The index reads the selected projects’ evaluated WPF `Page` and `.xaml` `Resource` items.
+Searchable kinds include `View`, `ResourceDictionary`, `Resource`, `Style`, `ControlTemplate`
+and `DataTemplate`. Standalone dictionaries expose their direct entries. An explicit `x:Key`
+identifies a resource. Implicit styles use `TargetType` and implicit data templates use `DataType`.
+View-local resources, nested controls and attached-property assignments are visible in the enclosing markup.
+
+For example, the test library defines `AccentButton` in both `Themes/Light.xaml` and
+`Themes/Dark.xaml`. Search for `AccentButton` with kind `Style` and select the result by its
+`logicalPath`. Pass its `id`, such as `xaml:ThemeKit/Themes/Dark.xaml#key=AccentButton`,
+to `get_symbol`. Use the returned `mergeUri` in the consuming project’s merged dictionaries.
+
+```xml
+<ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/ThemeKit;component/Themes/Dark.xaml"/>
+</ResourceDictionary.MergedDictionaries>
+```
+
+Apply `Style="{StaticResource AccentButton}"` on the button. Pass the same ID to `get_source`
+to retrieve that style’s markup. A bare ambiguous key returns candidates. When a view
+and its C# code-behind share a name, the name resolves to C# and the XAML ID resolves to the view.
 
 ## Requirements
 
 - .NET 10 SDK to build. .NET 10 runtime to run.
 - The SDKs and targeting packs required by the indexed project, with NuGet packages restored.
+- XAML item discovery uses the project’s .NET SDK and `dotnet msbuild -getItem` (MSBuild 17.8 or later).
 
 ## Build and test
 

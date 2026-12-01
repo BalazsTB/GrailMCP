@@ -2,8 +2,6 @@ using Library.MCP.DataModels;
 
 namespace Library.MCP.Indexing;
 
-public sealed record SearchResult(int TotalMatches, IReadOnlyList<LibrarySymbol> Results);
-
 public sealed record NamespaceInfo(string Namespace, int TypeCount);
 
 public sealed record ExtensionMatch(string MatchedOn, LibrarySymbol Method);
@@ -22,76 +20,25 @@ public sealed record TypeMembersResult(
     IReadOnlyList<InheritedMembers> Inherited,
     IReadOnlyList<string> ExternalBaseTypes);
 
-/// <summary>Immutable in-memory index of library symbols.</summary>
-public sealed class LibraryIndex
+public sealed partial class LibraryIndex
 {
     private readonly LibrarySymbol[] _symbols;
-    private readonly Dictionary<string, LibrarySymbol> _byId;
     private readonly ILookup<string, LibrarySymbol> _byFullName;
     private readonly ILookup<string, LibrarySymbol> _byName;
     private readonly ILookup<string, LibrarySymbol> _typesByFullName;
     private readonly ILookup<string, LibrarySymbol> _membersByTypeId;
     private readonly string[] _extensionReceiverTypes;
 
-    public LibraryIndex(IEnumerable<LibrarySymbol> symbols)
-    {
-        _symbols = symbols
-            .GroupBy(s => s.Id, StringComparer.Ordinal)
-            .Select(g => g.First())
-            .ToArray();
-        _byId = _symbols.ToDictionary(s => s.Id, StringComparer.Ordinal);
-        _byFullName = _symbols.ToLookup(s => s.FullName, StringComparer.OrdinalIgnoreCase);
-        _byName = _symbols.ToLookup(s => s.Name, StringComparer.OrdinalIgnoreCase);
-        _typesByFullName = _symbols.Where(s => s.IsType).ToLookup(s => s.FullName, StringComparer.Ordinal);
-        _membersByTypeId = _symbols
-            .Where(s => !s.IsType && s.ContainingTypeId is not null)
-            .ToLookup(s => s.ContainingTypeId!, StringComparer.Ordinal);
-        _extensionReceiverTypes = _symbols
-            .Where(s => s.IsExtension && s.ReceiverTypeKey is not null)
-            .Select(s => s.ReceiverTypeKey!)
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .ToArray();
-    }
-
     public IReadOnlyList<LibrarySymbol> Symbols => _symbols;
 
     /// <summary>Distinct receiver keys of the extension methods, without type-parameter receivers, ordered.</summary>
     public IReadOnlyList<string> ExtensionReceiverTypes => _extensionReceiverTypes;
 
-    public SearchResult Search(string query, string? kind, int limit)
-    {
-        var terms = SearchScorer.GetTerms(query);
-        var matches = _symbols
-            .Where(s => MatchesKind(s, kind))
-            .Select(s => (Symbol: s, Score: SearchScorer.Score(s, terms, query)))
-            .Where(x => x.Score > 0)
-            .OrderByDescending(x => x.Score)
-            .ThenBy(x => x.Symbol.IsType ? 0 : 1)
-            .ThenBy(x => x.Symbol.Name.Length)
-            .ThenBy(x => x.Symbol.Id, StringComparer.Ordinal)
-            .Select(x => x.Symbol)
-            .ToArray();
-
-        return new SearchResult(matches.Length, matches.Take(Math.Clamp(limit, 1, 50)).ToArray());
-    }
-
-    /// <summary>Tiers: Id, then FullName, then Name. Tiers 2 and 3 prefer types over members.</summary>
-    public IReadOnlyList<LibrarySymbol> ResolveSymbols(string name)
-    {
-        var key = name.Trim();
-        if (_byId.TryGetValue(key, out var exact))
-            return [exact];
-
-        var byFullName = PreferTypes(_byFullName[key]);
-        return byFullName.Count > 0 ? byFullName : PreferTypes(_byName[key]);
-    }
-
     /// <summary>Tiers: exact type Id, then FullName, then Name. The Id tier separates Foo from Foo&lt;T&gt;, which share a FullName.</summary>
     public IReadOnlyList<LibrarySymbol> ResolveTypes(string typeName)
     {
-        if (_byId.TryGetValue(typeName.Trim(), out var exact) && exact.IsType)
-            return [exact];
+        if (_byId.TryGetValue(typeName.Trim(), out var exact) && exact.Details is LibrarySymbol { IsType: true } type)
+            return [type];
 
         var normalized = TypeNames.Normalize(typeName);
         var byFullName = SortById(_byFullName[normalized].Where(s => s.IsType));
@@ -196,16 +143,6 @@ public sealed class LibraryIndex
         }
 
         return new TypeMembersResult(type, declared, inherited, external);
-    }
-
-    private static bool MatchesKind(LibrarySymbol symbol, string? kind)
-    {
-        if (string.IsNullOrWhiteSpace(kind))
-            return true;
-
-        return kind.Trim().Equals("Type", StringComparison.OrdinalIgnoreCase)
-            ? symbol.IsType
-            : symbol.Kind.Equals(kind.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     private static IReadOnlyList<LibrarySymbol> PreferTypes(IEnumerable<LibrarySymbol> matches)

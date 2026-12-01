@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="SampleLibrary/SampleLibrary.csproj" />
+  <Project Path="ThemeKit/ThemeKit.csproj" />
+</Solution>

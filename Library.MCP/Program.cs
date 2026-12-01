@@ -7,12 +7,14 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 
 const string serverInstructions =
-    "This server describes the configured C# library. " +
+    "This server describes the configured C# library and its reusable WPF XAML. " +
     "Before you write reusable code (helpers, extension methods, base classes, dialogs, settings, communication), " +
     "call search_library to check whether the library already provides it. " +
     "Call find_extension_methods for a type that you already have, to see the library extensions you can call on it. " +
     "Call get_type_members before you derive from a library base class, to see the members you inherit. " +
-    "Use get_symbol and get_source for details.";
+    "For WPF views and resources, search_library returns the project, logical XAML path and entry ID. " +
+    "Pass the ID to get_source for its markup. A dictionary resource’s get_symbol details include the URI to merge. " +
+    "Use get_symbol and get_source for C# declaration details.";
 
 var solutionPath = Environment.GetEnvironmentVariable(ConfigValidator.VariableName);
 var configError = ConfigValidator.Validate(solutionPath);

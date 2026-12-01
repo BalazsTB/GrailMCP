@@ -1,0 +1,11 @@
+<UserControl x:Class="ThemeKit.CustomersView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:ThemeKit.Behaviors">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="LocalBrush" Color="White"/>
+    </UserControl.Resources>
+    <Grid>
+        <Button ui:ButtonAssist.IsBusy="True" Background="{StaticResource LocalBrush}"/>
+    </Grid>
+</UserControl>

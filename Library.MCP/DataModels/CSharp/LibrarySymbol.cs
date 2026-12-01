@@ -28,7 +28,7 @@ public sealed record LibrarySymbol(
     IReadOnlyList<string> Interfaces,
     bool IsExtension,
     string? ReceiverTypeKey,
-    bool IsGenericReceiver)
+    bool IsGenericReceiver) : EntryDetails
 {
     public bool IsType => LibrarySymbolKinds.IsTypeKind(Kind);
 }

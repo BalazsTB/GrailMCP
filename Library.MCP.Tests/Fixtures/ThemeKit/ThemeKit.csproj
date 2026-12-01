@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Page Remove="Palette.xaml;Ignored.xaml" />
+    <Resource Include="Palette.xaml" LogicalName="Themes/Palette.xaml" />
+    <Page Include="../Shared/DarkButtons.xaml" Link="Themes/Dark.xaml" />
+  </ItemGroup>
+</Project>

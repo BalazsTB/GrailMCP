@@ -297,6 +297,48 @@ public sealed class LibraryToolsTests : IDisposable
     private static LibraryTools CreateTools(Task<LibraryIndex> index, TimeSpan waitTimeout) =>
         new(new FakeIndexSource(index), new IndexOptions("Library.slnx", waitTimeout), NullLogger<LibraryTools>.Instance);
 
+    [Fact]
+    public async Task SharedTools_DisambiguateKeysAndReturnOnlyTheSelectedSnapshot()
+    {
+        const string namespaces = "xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'";
+        const string darkStyle = "<Style x:Key='AccentButton' TargetType='Button'><Setter Property='Padding' Value='12,6'/></Style>";
+        var entries = new List<LibraryEntry>();
+        foreach (var theme in new[] { "Dark", "Light" })
+        {
+            var markup = $"<ResourceDictionary {namespaces}>{darkStyle.Replace("12,6", theme == "Dark" ? "12,6" : "6,3")}</ResourceDictionary>";
+            entries.AddRange(XamlExtractor.Extract("ThemeKit", new(Path.Combine(_directory, theme + ".xaml"), $"Themes/{theme}.xaml"), markup));
+        }
+        var tools = CreateTools(Task.FromResult(new LibraryIndex([], entries)), TimeSpan.FromSeconds(5));
+        var search = Parse(await tools.SearchLibrary("AccentButton", "style", 1));
+        Assert.Equal(2, search.GetProperty("totalMatches").GetInt32());
+        var hit = Assert.Single(search.GetProperty("results").EnumerateArray());
+        var id = hit.GetProperty("id").GetString()!;
+        Assert.Equal("xaml:ThemeKit/Themes/Dark.xaml#key=AccentButton", id);
+        Assert.Equal("Themes/Dark.xaml", hit.GetProperty("logicalPath").GetString());
+        Assert.Equal("Button", hit.GetProperty("targetType").GetString());
+        var candidates = Parse(await tools.GetSource("AccentButton")).GetProperty("candidates");
+        Assert.Equal(["Themes/Dark.xaml", "Themes/Light.xaml"], candidates.EnumerateArray().Select(c => c.GetProperty("logicalPath").GetString()));
+        var full = Result(Parse(await tools.GetSymbol(id)), "AccentButton");
+        Assert.Equal("/ThemeKit;component/Themes/Dark.xaml", full.GetProperty("mergeUri").GetString());
+        Assert.Equal(darkStyle, Parse(await tools.GetSource(id)).GetProperty("source").GetString());
+        Assert.Equal(2, Parse(await tools.GetSymbol("AccentButton")).GetProperty("totalMatches").GetInt32());
+        Assert.Equal(0, Parse(await tools.GetSymbol("accentButton")).GetProperty("totalMatches").GetInt32());
+    }
+
+    [Fact]
+    public async Task XamlSource_CapsTheSnapshotAt400LinesAndKeepsTheFullEndLine()
+    {
+        var markup = "<Page xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>\r\n"
+            + string.Concat(Enumerable.Repeat("  <Grid/>\r\n", 410)) + "</Page>";
+        var entries = XamlExtractor.Extract("ThemeKit", new("Example.xaml", "Example.xaml"), markup);
+        var tools = CreateTools(Task.FromResult(new LibraryIndex([], entries)), TimeSpan.FromSeconds(5));
+        var result = Parse(await tools.GetSource(entries.Single().Id));
+        Assert.True(result.GetProperty("truncated").GetBoolean());
+        Assert.Equal(412, result.GetProperty("totalLines").GetInt32());
+        Assert.Equal(412, result.GetProperty("endLine").GetInt32());
+        Assert.Equal(string.Join("\r\n", markup.Split("\r\n").Take(400)), result.GetProperty("source").GetString());
+    }
+
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
 
     private static JsonElement Result(JsonElement root, string name) =>

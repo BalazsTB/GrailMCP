@@ -21,22 +21,25 @@ public static partial class SearchScorer
 
     public static double Score(LibrarySymbol symbol, IReadOnlyList<string> terms, string query)
     {
+        var score = Score(symbol.Name, symbol.Signature, symbol.SearchText, terms, query);
+        return symbol.ObsoleteMessage is null ? score : score * 0.5;
+    }
+
+    internal static double Score(string name, string signature, string searchText, IReadOnlyList<string> terms, string query)
+    {
         double score = 0;
         foreach (var term in terms)
         {
-            if (symbol.Name.Contains(term, StringComparison.OrdinalIgnoreCase))
+            if (name.Contains(term, StringComparison.OrdinalIgnoreCase))
                 score += 5;
-            if (symbol.Signature.Contains(term, StringComparison.OrdinalIgnoreCase))
+            if (signature.Contains(term, StringComparison.OrdinalIgnoreCase))
                 score += 3;
-            if (symbol.SearchText.Contains(term, StringComparison.Ordinal))
+            if (searchText.Contains(term, StringComparison.Ordinal))
                 score += 1;
         }
 
-        if (symbol.Name.Equals(query.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (name.Equals(query.Trim(), StringComparison.OrdinalIgnoreCase))
             score += 10;
-
-        if (symbol.ObsoleteMessage is not null)
-            score *= 0.5;
 
         return score;
     }

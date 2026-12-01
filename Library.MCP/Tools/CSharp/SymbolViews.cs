@@ -55,8 +55,6 @@ public sealed record FullView(
     string? ReceiverTypeKey,
     bool IsGenericReceiver);
 
-public sealed record ErrorResult(string Error);
-
 public static class SymbolViews
 {
     public static BriefView Brief(LibrarySymbol s) =>

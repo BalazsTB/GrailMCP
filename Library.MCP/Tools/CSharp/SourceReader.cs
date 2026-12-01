@@ -2,20 +2,10 @@ using Library.MCP.DataModels;
 
 namespace Library.MCP.Tools;
 
-public sealed record SourceResult(
-    string Id,
-    string FilePath,
-    int StartLine,
-    int EndLine,
-    bool Truncated,
-    int? TotalLines,
-    IReadOnlyList<string>? OtherFiles,
-    string Source);
-
 /// <summary>Reads the declaration source of a symbol for get_source.</summary>
 public static class SourceReader
 {
-    public const int MaxLines = 400;
+    public const int MaxLines = SourceResult.MaxLines;
 
     /// <summary>Returns a <see cref="SourceResult"/> or an <see cref="ErrorResult"/>.</summary>
     public static object Read(LibrarySymbol symbol)

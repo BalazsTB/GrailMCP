@@ -1,18 +1,22 @@
+using Library.MCP.DataModels;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.Extensions.Logging;
 
 namespace Library.MCP.Indexing;
 
-/// <summary>Opens a project or solution with MSBuildWorkspace and returns one compilation per kept project.</summary>
+public sealed record LoadedProject(string AssemblyName, Compilation? Compilation, IReadOnlyList<XamlFile> XamlFiles);
+
+/// <summary>Loads the compilation and evaluated XAML items for each selected project.</summary>
 public sealed class SolutionLoader(ILogger<SolutionLoader> logger)
 {
-    public async Task<IReadOnlyList<Compilation>> LoadAsync(string path, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<LoadedProject>> LoadAsync(string path, CancellationToken cancellationToken)
     {
         using var workspace = MSBuildWorkspace.Create();
 
         IReadOnlyList<Project> projects;
-        if (Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+        var singleProject = Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase);
+        if (singleProject)
         {
             projects = [await workspace.OpenProjectAsync(path, cancellationToken: cancellationToken)];
         }
@@ -24,7 +28,7 @@ public sealed class SolutionLoader(ILogger<SolutionLoader> logger)
 
         LogWorkspaceDiagnostics(workspace.Diagnostics);
 
-        var compilations = new List<Compilation>();
+        var loaded = new List<LoadedProject>();
         foreach (var project in projects)
         {
             var withDocs = project.ParseOptions is null
@@ -32,9 +36,12 @@ public sealed class SolutionLoader(ILogger<SolutionLoader> logger)
                 : project.WithParseOptions(project.ParseOptions.WithDocumentationMode(DocumentationMode.Parse));
 
             var compilation = await withDocs.GetCompilationAsync(cancellationToken);
+            var xaml = await XamlProjectItems.ReadAsync(project, singleProject ? null : Path.GetDirectoryName(Path.GetFullPath(path)),
+                logger, cancellationToken);
+            loaded.Add(new(project.AssemblyName ?? project.Name, compilation, xaml));
             if (compilation is null)
             {
-                logger.LogWarning("Project {Project} has no compilation and is skipped.", project.Name);
+                logger.LogWarning("Project {Project} has no C# compilation.", project.Name);
                 continue;
             }
 
@@ -46,10 +53,9 @@ public sealed class SolutionLoader(ILogger<SolutionLoader> logger)
                 project.CompilationOptions?.Platform,
                 project.DocumentIds.Count,
                 errors);
-            compilations.Add(compilation);
         }
 
-        return compilations;
+        return loaded;
     }
 
     /// <summary>One project per assembly name: X64, then AnyCpu, then other platforms; ties keep solution order.</summary>
