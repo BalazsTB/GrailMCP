@@ -10,15 +10,69 @@ responsibility. Their `CSharp` and `Xaml` subfolders contain language-specific c
 
 | Tool | Use it to |
 |---|---|
-| `search_library(query, kind?, limit?)` | Find C# symbols or search WPF entries by key, view name, target/data type or dictionary path. |
-| `get_symbol(name)` | Get C# declaration details or a WPF entry’s type, key, source location and dictionary merge URI. |
+| `search_library(query, kind?, limit?)` | Discover an API by functionality or a XAML resource by key, target or path. A type hit can identify the public method, property or event that explains the match. Resource hits include merge URIs. |
+| `get_symbol(name?, targetType?, names?, detail?)` | Look up one known symbol or compare up to 20 in order. Compact details include summaries, enum values, namespace declarations and dependency-property evidence. Use `detail="full"` for raw XML and inheritance details. |
+| `find_usages(symbol, language?, limit?)` | Find verified C# calls to a method or extension, or XAML and C# uses of a type or property. Each result includes its project, file, line and snippet. |
 | `list_namespaces()` | List the namespaces and their number of public types. |
 | `get_namespace(namespaceName, offset?, limit?)` | List the public types in one namespace. |
-| `find_extension_methods(typeName)` | Find the extension methods that you can call on a type. For an indexed library type, this includes extensions of its base types and interfaces. For other types, the result lists `receiverTypes`, so you can check their base types and interfaces yourself. |
-| `get_type_members(typeName, includeInherited?)` | List the members of a type, including members inherited from indexed library base types. |
-| `get_source(name)` | Get a C# declaration including its doc comment, or the original XAML element (maximum 400 lines). |
+| `find_extension_methods(typeName)` | Find library extensions on a receiver, including its base types and interfaces when resolvable from the configured project references. |
+| `get_type_members(typeName, …)` | Select declared and inherited members with `names`, `kind`, `nameContains` and `declaredOnly` before paging. The default page contains up to 20 signatures and summaries. |
+| `get_xaml_example(type, properties?)` | Get the closest real opening tag, its namespace declaration, primary binding evidence and missing requested attributes. |
+| `get_source(name, member?, range?, part?, mode?, cursor?)` | Open a declaration directly, including a private or protected member on a named type. Large types return an outline. Text and outline pages fit within 8 KiB and text pages contain up to 400 source lines. |
 
 The server indexes public types and their public, protected and protected internal members.
+
+For a known symbol or receiver, go directly to the matching tool. Use `get_symbol(names=["Gauge.Value","Gauge.Caption"])` for independent lookups. Each batch item has its input name and an individual result. Resource and symbol IDs resolve directly. General searches group constructors with their types. Use `kind="Constructor"` for overloads.
+
+For source navigation, pass `name="Gauge", member="IsValueAllowed"` to open a specific declaration. An outline identifies overloads, declaration parts and one-based inclusive line ranges. Use `mode="text"` and optionally `range={"startLine":10,"endLine":25}` within a selected part. Pass the returned `next` object as the arguments to `get_source` for the following page.
+
+### Looking up a control or property
+
+If the control name is unknown, search once by functionality. `get_xaml_example(type="XNumericUpDown", properties=["Text","DecimalPlaces","EndContent"])` returns one original opening tag and identifies any requested attributes it lacks. The primary binding property comes from declared metadata or the uniquely most frequent writable binding target seen in at least two files on that exact control.
+
+Use `get_type_members(typeName="XNumericUpDown", names=["Text","MinValue","MaxValue","CanBeEmpty","DecimalPlaces","EndContent"], xamlSettableOnly=true)` for defaults, enum choices and effective binding flags together. Public writable CLR properties and verified attached setters qualify. Use `includeXamlMetadata=true` to include the same facts while also inspecting read-only members. Related enum choices appear once per page.
+
+Pass a control name to `get_symbol` to get `clrNamespace`, `assemblyName`, and a paste-ready
+`xmlns` declaration. For example, `XNumericUpDown` in Merlin returns
+`xmlns:cc="clr-namespace:Labman.UserInterface.CustomControls;assembly=Labman.Merlin"`.
+Both `XNumericUpDown.NumberCategory` and `XNumericUpDown+NumberCategory` return the
+same enum members and their numeric values in declaration order. Exact symbol IDs also work.
+
+Use `find_usages("XNumericUpDown.ValidationCounter", language="xaml")` to see examples with
+file paths, one-based line numbers, and source excerpts. Set `language="cs"` for C# or
+omit it for both. The default limit is 5, the maximum is 20, and `totalMatches` counts
+all verified hits for the selected language. C# references use Roslyn symbol binding.
+For a service discovered with `kind="Type"`, pass the method's `matchedMember.id` directly
+to `find_usages`. Both extension-call spellings resolve to the same method. Overloaded
+names return candidate IDs. A resolved method with zero explicit calls returns an empty
+`results` array. An unresolved name returns `found: false` with suggestions.
+Use the attached property name (`Owner.Property`) for property usage across both
+languages and the accessor name (`Owner.SetProperty`) for explicit C# calls to that setter.
+XAML usage search reads evaluated WPF `Page`, `Resource`, `ApplicationDefinition`, and
+`.xaml` `Content` items, including linked files.
+XAML examples include control elements, property assignments, attached properties,
+style setters, and explicit type references. A binding assignment counts as a use of
+its target property. Source paths require a resolvable source, such as `ElementName` or
+`RelativeSource Self`. An ordinary `{Binding Value}` with an unknown data context
+supplies no evidence about which `Value` property it reads.
+
+Use `get_type_members("XNumericUpDown", kind="Property", nameContains="Validation")` to
+inspect a short list. Filters ignore case. Pass `declaredOnly=true` or `includeInherited=false`
+to restrict it to the named type. Use `nextOffset` for the next page of the filtered
+`total`, and `compact=false` for member IDs, modifiers, and the full type header.
+The maximum page size is 100.
+
+For a dependency property, pass `Type.Property` or its backing field ID to `get_symbol`.
+Attached names such as `ButtonAssist.IsBusy` also work. Qualified names use the named
+control as the target. Pass `targetType` to inspect an override when starting from a field
+ID. The `dependencyProperty` result includes the registered value type, known default,
+two-way flag, callback evidence, and registration or override locations. For example,
+`XNumericUpDown.ValidationCounter` inherits an `Int32` default of `0` and two-way binding
+from `XTextBox`. An explicit null default has `defaultValueKnown=true`. A computed default
+has `defaultValueKnown=false` and its source expression when available. A null
+`bindsTwoWayByDefault` means the indexed source could not establish the flag.
+When a control overrides a framework property, its qualified name also exposes the
+library’s override expression and location, even when the original registration is external.
 
 ### Reusing WPF resources
 
@@ -30,8 +84,7 @@ View-local resources, nested controls and attached-property assignments are visi
 
 For example, the test library defines `AccentButton` in both `Themes/Light.xaml` and
 `Themes/Dark.xaml`. Search for `AccentButton` with kind `Style` and select the result by its
-`logicalPath`. Pass its `id`, such as `xaml:ThemeKit/Themes/Dark.xaml#key=AccentButton`,
-to `get_symbol`. Use the returned `mergeUri` in the consuming project’s merged dictionaries.
+`logicalPath`. Use the search hit’s `mergeUri` in the consuming project’s merged dictionaries.
 
 ```xml
 <ResourceDictionary.MergedDictionaries>
@@ -66,11 +119,12 @@ Do not publish as a single file or self-contained. Roslyn starts MSBuild from th
 
 ## Configuration
 
-The server reads one environment variable:
+The server accepts these environment variables.
 
 | Variable | Value |
 |---|---|
 | `BASE_LIBRARY_SOLUTION` | The path of a `.csproj`, `.sln` or `.slnx` file. Choose a project or solution that builds with MSBuild. |
+| `BASE_LIBRARY_SEARCH` | Optional. The default `fts5` uses an EF Core managed, in-memory SQLite database for the current snapshot. Its trigram index matches the same case-insensitive substrings as `memory`; queries with a 2-character term use substring scoring. Select `memory` to use weighted substring scoring on the same fields. |
 
 When the value is a solution, the server keeps one project per assembly name: `x64` first,
 then `AnyCPU`, then other platforms.

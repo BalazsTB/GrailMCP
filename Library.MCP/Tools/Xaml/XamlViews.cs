@@ -4,20 +4,21 @@ namespace Library.MCP.Tools;
 
 internal static class XamlViews
 {
-    internal static object Brief(LibraryEntry entry)
+    internal static object Brief(LibraryEntry entry, string? obsolete = null)
     {
         var xaml = (XamlDetails)entry.Details;
         return new { entry.Id, entry.Language, entry.Kind, entry.Name, entry.Project, xaml.LogicalPath,
-            xaml.Key, xaml.TargetType, xaml.DataType };
+            xaml.Key, xaml.TargetType, xaml.DataType, xaml.MergeUri, obsolete };
     }
 
-    internal static object Full(LibraryEntry entry)
+    internal static object Full(LibraryEntry entry, LibrarySymbol? viewType, string? relativePath = null)
     {
         var xaml = (XamlDetails)entry.Details;
         var span = entry.SourceSpan!;
         return new { entry.Id, entry.Language, entry.Kind, entry.Name, entry.Project, xaml.LogicalPath,
             xaml.ElementType, xClass = xaml.ClassName, xaml.Key, xaml.TargetType, xaml.DataType,
-            xaml.DictionaryId, xaml.MergeUri, span.FilePath, span.StartLine, span.EndLine };
+            xaml.DictionaryId, xaml.MergeUri, filePath = relativePath ?? span.FilePath, span.StartLine, span.EndLine,
+            clrNamespace = viewType?.Namespace, assemblyName = viewType?.Project, xmlns = SymbolViews.Xmlns(viewType) };
     }
 
     internal static SourceResult Source(LibraryEntry entry)

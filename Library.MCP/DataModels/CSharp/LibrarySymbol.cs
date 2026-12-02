@@ -31,7 +31,24 @@ public sealed record LibrarySymbol(
     bool IsGenericReceiver) : EntryDetails
 {
     public bool IsType => LibrarySymbolKinds.IsTypeKind(Kind);
+    public bool IsWpfType { get; init; }
+    public object? EnumValue { get; init; }
+    public IReadOnlyList<EnumMemberValue>? EnumMembers { get; init; }
+    internal bool HasPublicSetter { get; init; }
+    internal string? AttachedPropertyName { get; init; }
+    internal string? ValueType { get; init; }
+    internal EnumDefinition? PropertyEnum { get; init; }
+    internal bool HasAttachedGetter { get; init; }
+    internal string? DefaultBindingProperty { get; init; }
+    internal SourceDeclaration? Declaration { get; init; }
+    internal IReadOnlyList<SourceDeclaration> SourceMembers { get; init; } = [];
+    internal SymbolIdentity Identity => new(Project, Id);
+    internal IReadOnlyList<SymbolIdentity> BaseTypeIdentities { get; init; } = [];
 }
+
+public sealed record EnumMemberValue(string Name, object? Value);
+internal sealed record EnumDefinition(string Id, string Project, IReadOnlyList<EnumMemberValue> EnumMembers);
+internal readonly record struct SymbolIdentity(string Assembly, string Id);
 
 /// <summary>The values of <see cref="LibrarySymbol.Kind"/>.</summary>
 public static class LibrarySymbolKinds

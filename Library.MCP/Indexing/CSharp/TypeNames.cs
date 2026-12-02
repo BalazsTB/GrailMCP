@@ -31,9 +31,26 @@ public static class TypeNames
         if (name.StartsWith("global::", StringComparison.Ordinal))
             name = name["global::".Length..];
 
-        var cut = name.IndexOfAny(['<', '`', '[']);
-        if (cut >= 0)
-            name = name[..cut];
+        if (name.IndexOfAny(['<', '`', '[', '+']) >= 0)
+        {
+            var result = new System.Text.StringBuilder(name.Length);
+            var depth = 0;
+            for (var i = 0; i < name.Length; i++)
+            {
+                var c = name[i];
+                if (c == '<') { depth++; continue; }
+                if (c == '>') { depth--; continue; }
+                if (depth != 0) continue;
+                if (c == '[') break;
+                if (c == '`')
+                {
+                    while (i + 1 < name.Length && char.IsDigit(name[i + 1])) i++;
+                    continue;
+                }
+                result.Append(c == '+' ? '.' : c);
+            }
+            name = result.ToString();
+        }
 
         name = name.TrimEnd('?').Trim();
         return Keywords.TryGetValue(name, out var mapped) ? mapped : name;

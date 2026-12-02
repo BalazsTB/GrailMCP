@@ -5,7 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Library.MCP.Indexing;
 
-public sealed record LoadedProject(string AssemblyName, Compilation? Compilation, IReadOnlyList<XamlFile> XamlFiles);
+public sealed record LoadedProject(string AssemblyName, Compilation? Compilation, IReadOnlyList<XamlFile> XamlFiles,
+    string? DirectoryPath = null);
 
 /// <summary>Loads the compilation and evaluated XAML items for each selected project.</summary>
 public sealed class SolutionLoader(ILogger<SolutionLoader> logger)
@@ -38,7 +39,7 @@ public sealed class SolutionLoader(ILogger<SolutionLoader> logger)
             var compilation = await withDocs.GetCompilationAsync(cancellationToken);
             var xaml = await XamlProjectItems.ReadAsync(project, singleProject ? null : Path.GetDirectoryName(Path.GetFullPath(path)),
                 logger, cancellationToken);
-            loaded.Add(new(project.AssemblyName ?? project.Name, compilation, xaml));
+            loaded.Add(new(project.AssemblyName ?? project.Name, compilation, xaml, Path.GetDirectoryName(project.FilePath)));
             if (compilation is null)
             {
                 logger.LogWarning("Project {Project} has no C# compilation.", project.Name);

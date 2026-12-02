@@ -79,14 +79,14 @@ public class LibraryIndexTests
     {
         var result = SearchIndex().Search("print", null, 20);
 
-        Assert.Equal(4, result.TotalMatches);
-        Assert.Equal(["Print", "Printer", "PrintJob", "PrintAll"], Names(result.Results));
+        Assert.Equal(5, result.TotalMatches);
+        Assert.Equal(["Print", "Printer", "PrintJob", "PrintAll", "Queue"], Names(result.Results));
     }
 
     [Theory]
-    [InlineData("Type", new[] { "Printer", "PrintJob" })]
+    [InlineData("Type", new[] { "Printer", "PrintJob", "Queue" })]
     [InlineData("method", new[] { "Print", "PrintAll" })]
-    [InlineData("Class", new[] { "Printer", "PrintJob" })]
+    [InlineData("Class", new[] { "Printer", "PrintJob", "Queue" })]
     public void Search_FiltersByKind(string kind, string[] expected)
     {
         Assert.Equal(expected, Names(SearchIndex().Search("print", kind, 20).Results));
@@ -97,7 +97,7 @@ public class LibraryIndexTests
     {
         var result = SearchIndex().Search("print", null, 0);
 
-        Assert.Equal(4, result.TotalMatches);
+        Assert.Equal(5, result.TotalMatches);
         Assert.Single(result.Results);
     }
 

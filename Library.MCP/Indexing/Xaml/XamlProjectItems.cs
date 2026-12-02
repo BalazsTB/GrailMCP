@@ -53,7 +53,8 @@ internal static class XamlProjectItems
 
         var directory = Path.GetDirectoryName(project.FilePath!)!;
         var files = new List<XamlFile>();
-        foreach (var item in items.GetProperty("Page").EnumerateArray().Concat(items.GetProperty("Resource").EnumerateArray()))
+        var itemKinds = new[] { "Page", "Resource", "ApplicationDefinition", "Content" };
+        foreach (var (kind, item) in itemKinds.SelectMany(kind => items.GetProperty(kind).EnumerateArray().Select(item => (kind, item))))
         {
             var physical = item.GetProperty("FullPath").GetString()!;
             if (!Path.GetExtension(physical).Equals(".xaml", StringComparison.OrdinalIgnoreCase))
@@ -66,9 +67,9 @@ internal static class XamlProjectItems
                 logical = Path.IsPathRooted(relative) || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                     ? Path.GetFileName(path) : relative;
             }
-            files.Add(new(physical, logical.Replace('\\', '/')));
+            files.Add(new(physical, logical.Replace('\\', '/'), UsageOnly: kind is "ApplicationDefinition" or "Content"));
         }
-        return files.Distinct().ToArray();
+        return files.DistinctBy(f => (f.FilePath, f.LogicalPath)).ToArray();
     }
 
     private static string? Metadata(JsonElement item, string name) =>
@@ -83,7 +84,7 @@ internal static class XamlProjectItems
         var start = new ProcessStartInfo(dotnet)
         {
             WorkingDirectory = Path.GetDirectoryName(projectPath)!,
-            ArgumentList = { "msbuild", projectPath, "-nologo", "-getItem:Page,Resource",
+            ArgumentList = { "msbuild", projectPath, "-nologo", "-getItem:Page,Resource,ApplicationDefinition,Content",
                 "-getProperty:UseWPF,TargetFramework,TargetFrameworks,PrepareResourcesDependsOn", "-p:DesignTimeBuild=true" },
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
         };

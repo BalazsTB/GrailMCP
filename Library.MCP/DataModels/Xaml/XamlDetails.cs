@@ -1,7 +1,7 @@
 namespace Library.MCP.DataModels;
 
 /// <summary>The physical file can be linked into the assembly under a different resource path.</summary>
-public sealed record XamlFile(string FilePath, string LogicalPath);
+public sealed record XamlFile(string FilePath, string LogicalPath, bool UsageOnly = false);
 
 public sealed record XamlDetails(
     string LogicalPath, string ElementType, string? ClassName, string? Key, string? TargetType, string? DataType,
@@ -15,11 +15,13 @@ public sealed record XamlDetails(
 public sealed class XamlDocument
 {
     public string Text { get; }
+    internal Microsoft.CodeAnalysis.Text.SourceText Source { get; }
     private readonly List<int> _lineStarts = [0];
 
     public XamlDocument(string text)
     {
         Text = text;
+        Source = Microsoft.CodeAnalysis.Text.SourceText.From(text);
         for (var i = 0; i < text.Length; i++)
         {
             if (text[i] is not ('\r' or '\n'))

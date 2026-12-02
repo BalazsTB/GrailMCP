@@ -12,7 +12,7 @@ public interface IIndexSource
     Task<LibraryIndex> GetIndexAsync(CancellationToken cancellationToken);
 }
 
-public sealed record IndexOptions(string SolutionPath, TimeSpan WaitTimeout);
+public sealed record IndexOptions(string SolutionPath, TimeSpan WaitTimeout, bool UseSqlite = false);
 
 /// <summary>Builds the index on a background task when the host starts.</summary>
 public sealed class IndexProvider(
@@ -35,6 +35,8 @@ public sealed class IndexProvider(
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _stopping.Cancel();
+        _ = _index.Task.ContinueWith(t => t.Result.Dispose(), CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return Task.CompletedTask;
     }
 
@@ -45,18 +47,31 @@ public sealed class IndexProvider(
         {
             logger.LogInformation("Building the library index from {Path}.", options.SolutionPath);
             var projects = await loadProjects(options.SolutionPath, cancellationToken);
-            var symbols = new List<LibrarySymbol>();
+            var symbols = projects.Where(p => p.Compilation is not null)
+                .SelectMany(p => SymbolExtractor.Extract(p.Compilation!, p.XamlFiles.Count > 0)).ToArray();
+            var selectedSymbols = symbols.DistinctBy(s => s.Id).ToDictionary(s => s.Identity);
+            var usages = new List<UsageLocation>();
+            var evidence = new WpfEvidence();
+            var csharp = new CSharpUsageReader(symbols);
+            foreach (var project in projects)
+                if (project.Compilation is { } compilation)
+                    csharp.Read(compilation, evidence, usages, cancellationToken);
+            var properties = new DependencyProperties(evidence, selectedSymbols);
             var xaml = new List<LibraryEntry>();
+            var instances = new List<XamlInstance>();
             foreach (var project in projects)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (project.Compilation is { } compilation)
-                    symbols.AddRange(SymbolExtractor.Extract(compilation));
+                var references = project.XamlFiles.Count > 0 && project.Compilation is { } compilation
+                    ? new XamlUsageReader(compilation, selectedSymbols, properties) : null;
                 foreach (var file in project.XamlFiles)
                 {
                     try
                     {
-                        xaml.AddRange(await XamlExtractor.ReadAsync(project.AssemblyName, file, cancellationToken));
+                        var (entries, document) = await XamlExtractor.ReadAsync(project.AssemblyName, file, cancellationToken);
+                        if (references is not null)
+                            usages.AddRange(references.Read(file, document, cancellationToken, instances));
+                        xaml.AddRange(entries);
                     }
                     catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
                     {
@@ -64,10 +79,10 @@ public sealed class IndexProvider(
                     }
                 }
             }
-            if (symbols.Count == 0 && xaml.Count == 0)
+            if (symbols.Length == 0 && xaml.Count == 0)
                 throw new InvalidOperationException($"No public symbols found in {options.SolutionPath}.");
 
-            var index = new LibraryIndex(symbols, xaml);
+            var index = new LibraryIndex(symbols, xaml, properties, usages, projects, instances, options.UseSqlite);
             logger.LogInformation(
                 "Library index ready: {Count} symbols in {Seconds:F1} s.",
                 index.Entries.Count,

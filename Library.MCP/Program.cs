@@ -13,8 +13,10 @@ const string serverInstructions =
     "Call find_extension_methods for a type that you already have, to see the library extensions you can call on it. " +
     "Call get_type_members before you derive from a library base class, to see the members you inherit. " +
     "For WPF views and resources, search_library returns the project, logical XAML path and entry ID. " +
-    "Pass the ID to get_source for its markup. A dictionary resource’s get_symbol details include the URI to merge. " +
-    "Use get_symbol and get_source for C# declaration details.";
+    "Resource hits include their merge URI. Use find_usages for verified XAML or C# examples. " +
+    "For an unfamiliar control, search once, then use get_xaml_example for its xmlns and primary binding, " +
+    "and get_type_members with names and xamlSettableOnly for all requested defaults and binding facts together. " +
+    "Go directly to get_symbol for known names, a nested enum or a batch comparison.";
 
 var solutionPath = Environment.GetEnvironmentVariable(ConfigValidator.VariableName);
 var configError = ConfigValidator.Validate(solutionPath);
@@ -34,7 +36,13 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
-builder.Services.AddSingleton(new IndexOptions(Path.GetFullPath(solutionPath!), TimeSpan.FromSeconds(120)));
+var searchBackend = Environment.GetEnvironmentVariable("BASE_LIBRARY_SEARCH")?.Trim().ToLowerInvariant() ?? "fts5";
+if (searchBackend is not ("memory" or "fts5"))
+{
+    Console.Error.WriteLine("BASE_LIBRARY_SEARCH must be memory or fts5.");
+    return 1;
+}
+builder.Services.AddSingleton(new IndexOptions(Path.GetFullPath(solutionPath!), TimeSpan.FromSeconds(120), searchBackend == "fts5"));
 builder.Services.AddSingleton<SolutionLoader>();
 builder.Services.AddSingleton(sp => new IndexProvider(
     sp.GetRequiredService<IndexOptions>(),

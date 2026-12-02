@@ -10,7 +10,11 @@ public sealed record ExtensionSearchResult(
     LibrarySymbol? Type,
     IReadOnlyList<LibrarySymbol> AmbiguousTypes,
     IReadOnlyList<ExtensionMatch> Matches,
-    IReadOnlyList<LibrarySymbol> GenericReceiver);
+    IReadOnlyList<LibrarySymbol> GenericReceiver)
+{
+    public string? ExternalType { get; init; }
+    public string[]? ExternalCandidates { get; init; }
+}
 
 public sealed record InheritedMembers(string DeclaringType, IReadOnlyList<LibrarySymbol> Members);
 
@@ -37,11 +41,14 @@ public sealed partial class LibraryIndex
     /// <summary>Tiers: exact type Id, then FullName, then Name. The Id tier separates Foo from Foo&lt;T&gt;, which share a FullName.</summary>
     public IReadOnlyList<LibrarySymbol> ResolveTypes(string typeName)
     {
-        if (_byId.TryGetValue(typeName.Trim(), out var exact) && exact.Details is LibrarySymbol { IsType: true } type)
+        var key = typeName.Trim().Replace('+', '.');
+        if (_byId.TryGetValue(key, out var exact) && exact.Details is LibrarySymbol { IsType: true } type)
             return [type];
 
-        var normalized = TypeNames.Normalize(typeName);
+        var normalized = TypeNames.Normalize(key);
         var byFullName = SortById(_byFullName[normalized].Where(s => s.IsType));
+        if (byFullName.Count == 0 && normalized.Contains('.'))
+            byFullName = SortById(_relativeNames[normalized].Where(s => s.IsType));
         return byFullName.Count > 0 ? byFullName : SortById(_byName[normalized].Where(s => s.IsType));
     }
 
@@ -80,12 +87,14 @@ public sealed partial class LibraryIndex
             .ToArray();
 
         var types = ResolveTypes(typeName);
-        if (types.Count > 1)
+        var constructed = _external.HasCompilations && typeName.IndexOfAny(['[', '?', '<']) >= 0;
+        if (types.Count > 1 && !constructed)
             return new ExtensionSearchResult(null, types, [], generic);
 
-        if (types.Count == 1)
+        if (types.Count == 1 && !constructed)
         {
             var type = types[0];
+            var receiver = _external.HasCompilations ? _external.Resolve(type.Id[2..]) : null;
             var keys = new[] { type.FullName }
                 .Concat(type.BaseTypes)
                 .Concat(type.Interfaces)
@@ -93,6 +102,7 @@ public sealed partial class LibraryIndex
                 .ToList();
             var matches = extensions
                 .Where(e => e.ReceiverTypeKey is not null && keys.Contains(e.ReceiverTypeKey))
+                .Where(e => receiver?.TypeName is null || _external.Applies(e, receiver))
                 .OrderBy(e => keys.IndexOf(e.ReceiverTypeKey!))
                 .ThenBy(e => e.Name, StringComparer.Ordinal)
                 .ThenBy(e => e.Id, StringComparer.Ordinal)
@@ -102,6 +112,16 @@ public sealed partial class LibraryIndex
         }
 
         var name = TypeNames.Normalize(typeName);
+        var referenced = _external.Resolve(typeName);
+        if (referenced.Candidates.Length > 0)
+            return new ExtensionSearchResult(null, [], [], generic) { ExternalCandidates = referenced.Candidates };
+        if (referenced.TypeName is { } receiverName)
+        {
+            var applicable = extensions.Where(e => !e.IsGenericReceiver && _external.Applies(e, referenced))
+                .OrderBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Id, StringComparer.Ordinal)
+                .Select(e => new ExtensionMatch(e.ReceiverTypeKey!, e)).ToArray();
+            return new ExtensionSearchResult(null, [], applicable, generic) { ExternalType = receiverName };
+        }
         var byName = extensions
             .Where(e => e.ReceiverTypeKey is { } key
                 && (key.Equals(name, StringComparison.OrdinalIgnoreCase)

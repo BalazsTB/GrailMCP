@@ -9,7 +9,7 @@ namespace Library.MCP.Indexing;
 /// <summary>Converts the public API of one compilation into <see cref="LibrarySymbol"/> records.</summary>
 public static class SymbolExtractor
 {
-    private static readonly SymbolDisplayFormat FullNameFormat = new(
+    internal static readonly SymbolDisplayFormat FullNameFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
         genericsOptions: SymbolDisplayGenericsOptions.None);
@@ -37,10 +37,17 @@ public static class SymbolExtractor
         miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes
             | SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
 
-    public static IReadOnlyList<LibrarySymbol> Extract(Compilation compilation)
+    public static IReadOnlyList<LibrarySymbol> Extract(Compilation compilation, bool hasWpfItems = false)
     {
         var symbols = new List<LibrarySymbol>();
         VisitNamespace(compilation.Assembly.GlobalNamespace, compilation.AssemblyName ?? "", symbols);
+        if (hasWpfItems || compilation.ReferencedAssemblyNames.Any(a => a.Name is "PresentationFramework" or "PresentationCore")
+            || compilation.GetTypeByMetadataName("System.Windows.DependencyObject")?.ContainingAssembly.Name == "WindowsBase")
+        {
+            for (var i = 0; i < symbols.Count; i++)
+                if (symbols[i].IsType)
+                    symbols[i] = symbols[i] with { IsWpfType = true };
+        }
         return symbols;
     }
 
@@ -96,7 +103,7 @@ public static class SymbolExtractor
     private static IEnumerable<SyntaxReference> SourceReferences(ISymbol symbol) =>
         symbol.DeclaringSyntaxReferences.Where(r => !IsGeneratedPath(r.SyntaxTree.FilePath));
 
-    private static bool IsGeneratedPath(string path) =>
+    internal static bool IsGeneratedPath(string path) =>
         path.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)
         || path.EndsWith(".g.i.cs", StringComparison.OrdinalIgnoreCase);
 
@@ -122,6 +129,19 @@ public static class SymbolExtractor
             ? type.ToDisplayString(FullNameFormat)
             : symbol.ContainingType.ToDisplayString(FullNameFormat) + "." + name;
 
+        var enumField = symbol as IFieldSymbol;
+        var enumValue = enumField is { ContainingType.TypeKind: TypeKind.Enum, HasConstantValue: true }
+            ? enumField.ConstantValue : null;
+        var signature = symbol.ToDisplayString(SignatureFormat);
+        if (enumValue is not null)
+            signature = signature.Split(" = ", 2)[0] + " = " + Convert.ToString(enumValue, System.Globalization.CultureInfo.InvariantCulture);
+        var bases = BaseTypesOf(type).ToArray();
+        var attachedSetter = method is { IsStatic: true, ReturnsVoid: true, DeclaredAccessibility: Accessibility.Public,
+            Parameters.Length: 2 } && name.StartsWith("Set", StringComparison.Ordinal) && name.Length > 3;
+        var valueType = (symbol as IPropertySymbol)?.Type ?? (attachedSetter ? method!.Parameters[1].Type : null);
+        var underlying = valueType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0] : valueType;
+        var enumType = underlying as INamedTypeSymbol;
         return new LibrarySymbol(
             Id: symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString(),
             Name: name,
@@ -131,7 +151,7 @@ public static class SymbolExtractor
             Accessibility: symbol.DeclaredAccessibility == Accessibility.ProtectedOrInternal
                 ? "ProtectedInternal"
                 : symbol.DeclaredAccessibility.ToString(),
-            Signature: symbol.ToDisplayString(SignatureFormat),
+            Signature: signature,
             Summary: DocumentationText.GetSummary(xml),
             Documentation: xml,
             SearchText: DocumentationText.GetSearchText(xml),
@@ -147,19 +167,66 @@ public static class SymbolExtractor
             StartLine: startLine,
             EndLine: endLine,
             OtherFilePaths: otherFiles,
-            BaseTypes: type is null ? [] : GetBaseTypes(type),
+            BaseTypes: bases.Select(t => t.ToDisplayString(FullNameFormat)).ToArray(),
             Interfaces: type is null
                 ? []
                 : type.AllInterfaces.Select(i => i.OriginalDefinition.ToDisplayString(FullNameFormat)).Distinct().ToArray(),
             IsExtension: receiver is not null,
             ReceiverTypeKey: receiverKey,
-            IsGenericReceiver: receiver is not null && receiverKey is null);
+            IsGenericReceiver: receiver is not null && receiverKey is null)
+        {
+            BaseTypeIdentities = bases.Select(t => Identity(t)).OfType<SymbolIdentity>().ToArray(),
+            Declaration = SourceDeclarationOf(symbol, project),
+            SourceMembers = type is null ? [] : type.GetMembers().Where(m => !m.IsImplicitlyDeclared
+                && m is not IMethodSymbol { AssociatedSymbol: not null } && IsIndexable(m))
+                .Select(m => SourceDeclarationOf(m, project)).Where(d => d.Parts.Count > 0).ToArray(),
+            HasPublicSetter = symbol is IPropertySymbol { IsStatic: false, IsIndexer: false, SetMethod.DeclaredAccessibility: Accessibility.Public },
+            AttachedPropertyName = attachedSetter ? name[3..] : null,
+            HasAttachedGetter = attachedSetter && method!.ContainingType.GetMembers("Get" + name[3..]).OfType<IMethodSymbol>()
+                .Any(g => g is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Parameters.Length: 1 }
+                    && SymbolEqualityComparer.Default.Equals(g.Parameters[0].Type, method.Parameters[0].Type)
+                    && SymbolEqualityComparer.Default.Equals(g.ReturnType, valueType)),
+            ValueType = valueType?.ToDisplayString(FullNameFormat.WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters)),
+            PropertyEnum = enumType?.TypeKind == TypeKind.Enum && Identity(enumType) is { } enumId
+                ? new(enumId.Id, enumId.Assembly, EnumValues(enumType)) : null,
+            DefaultBindingProperty = type?.GetAttributes().FirstOrDefault(a =>
+                a.AttributeClass?.ToDisplayString() == "System.ComponentModel.DefaultBindingPropertyAttribute")
+                ?.ConstructorArguments.FirstOrDefault().Value as string,
+            EnumValue = enumValue,
+            EnumMembers = type?.TypeKind == TypeKind.Enum ? EnumValues(type) : null,
+        };
     }
 
-    private static SyntaxNode DeclarationNode(SyntaxNode node) =>
+    private static EnumMemberValue[] EnumValues(INamedTypeSymbol type) => type.GetMembers().OfType<IFieldSymbol>()
+        .Where(f => !f.IsImplicitlyDeclared && f.HasConstantValue)
+        .OrderBy(f => f.Locations.FirstOrDefault(l => l.IsInSource)?.SourceSpan.Start)
+        .Select(f => new EnumMemberValue(f.Name, f.ConstantValue)).ToArray();
+
+    internal static SyntaxNode DeclarationNode(SyntaxNode node) =>
         node is VariableDeclaratorSyntax { Parent.Parent: BaseFieldDeclarationSyntax field } ? field : node;
 
-    private static (int Start, int End) GetLines(SyntaxNode node)
+    private static SourceDeclaration SourceDeclarationOf(ISymbol symbol, string project)
+    {
+        var references = SourceReferences(symbol);
+        if (symbol is IMethodSymbol { PartialImplementationPart: { } implementation })
+            references = references.Concat(SourceReferences(implementation));
+        var parts = references.Select(r =>
+        {
+            var node = DeclarationNode(r.GetSyntax());
+            var text = node.SyntaxTree.GetText();
+            var first = node.GetLeadingTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia)
+                || t.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia));
+            var start = first.RawKind == 0 ? node.SpanStart : first.FullSpan.Start;
+            var line = text.Lines.GetLineFromPosition(start);
+            if (text.ToString(TextSpan.FromBounds(line.Start, start)).All(char.IsWhiteSpace)) start = line.Start;
+            return new DeclarationPart(r.SyntaxTree.FilePath, text, start, node.Span.End);
+        }).DistinctBy(p => (p.FilePath, p.Start)).OrderBy(p => p.FilePath, StringComparer.Ordinal).ThenBy(p => p.Start).ToArray();
+        return new(symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString(), symbol.Name,
+            symbol.DeclaredAccessibility.ToString(), symbol.ContainingType?.ToDisplayString(FullNameFormat) ?? "",
+            symbol.ToDisplayString(SignatureFormat), project, parts);
+    }
+
+    internal static (int Start, int End) GetLines(SyntaxNode node)
     {
         var start = node.SpanStart;
         var docComment = node.GetLeadingTrivia().FirstOrDefault(t =>
@@ -200,12 +267,17 @@ public static class SymbolExtractor
             : "";
     }
 
-    private static string[] GetBaseTypes(INamedTypeSymbol type)
+    internal static SymbolIdentity? Identity(ISymbol? symbol)
     {
-        var result = new List<string>();
-        for (var current = type.BaseType; current is not null; current = current.BaseType)
-            result.Add(current.OriginalDefinition.ToDisplayString(FullNameFormat));
-        return result.ToArray();
+        symbol = symbol?.OriginalDefinition;
+        return symbol?.ContainingAssembly is { } assembly && symbol.GetDocumentationCommentId() is { } id
+            ? new(assembly.Name, id) : null;
+    }
+
+    private static IEnumerable<INamedTypeSymbol> BaseTypesOf(INamedTypeSymbol? type)
+    {
+        for (var current = type?.BaseType; current is not null; current = current.BaseType)
+            yield return current.OriginalDefinition;
     }
 
     private static string? GetTypeKey(ITypeSymbol type) => type switch

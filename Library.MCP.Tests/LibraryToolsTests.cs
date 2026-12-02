@@ -84,7 +84,7 @@ public sealed class LibraryToolsTests : IDisposable
     [Fact]
     public async Task GetSymbol_ReturnsFullDetails()
     {
-        var root = Parse(await _tools.GetSymbol("Print"));
+        var root = Parse(await _tools.GetSymbol("Print", detail: "full"));
 
         Assert.Equal(1, root.GetProperty("totalMatches").GetInt32());
         var print = Assert.Single(root.GetProperty("results").EnumerateArray());
@@ -108,7 +108,7 @@ public sealed class LibraryToolsTests : IDisposable
     [Fact]
     public async Task Tools_KeepAngleBracketsAndQuotesReadable()
     {
-        var symbol = await _tools.GetSymbol("Print");
+        var symbol = await _tools.GetSymbol("Print", detail: "full");
         var source = await _tools.GetSource("PrintOld");
 
         Assert.Contains("<summary>Prints a document.</summary>", symbol);
@@ -181,7 +181,7 @@ public sealed class LibraryToolsTests : IDisposable
     [Fact]
     public async Task GetTypeMembers_ReturnsDeclaredAndInheritedMembers()
     {
-        var root = Parse(await _tools.GetTypeMembers("LaserPrinter"));
+        var root = Parse(await _tools.GetTypeMembers("LaserPrinter", compact: false));
 
         Assert.Equal("Lib.Printing.LaserPrinter", root.GetProperty("type").GetProperty("fullName").GetString());
         Assert.Equal(["Calibrate"], Names(root.GetProperty("declared")));
@@ -193,11 +193,164 @@ public sealed class LibraryToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task GetTypeMembers_PagesAcrossInheritedGroupsAndKeepsCompactRowsSmall()
+    {
+        var first = Parse(await _tools.GetTypeMembers("LaserPrinter", kind: "method", limit: 2));
+        Assert.Equal(3, first.GetProperty("total").GetInt32());
+        Assert.Equal(2, first.GetProperty("nextOffset").GetInt32());
+        var declared = Assert.Single(first.GetProperty("declared").EnumerateArray());
+        Assert.Equal(["signature", "summary"], declared.EnumerateObject().Select(p => p.Name));
+        Assert.Contains("Calibrate", declared.GetProperty("signature").GetString());
+        var next = Parse(await _tools.GetTypeMembers("LaserPrinter", kind: "Method", offset: 2));
+        Assert.Empty(next.GetProperty("declared").EnumerateArray());
+        Assert.Contains("PrintOld", next.GetProperty("inherited")[0].GetProperty("members")[0].GetProperty("signature").GetString());
+        Assert.False(next.TryGetProperty("nextOffset", out _));
+        var filtered = Parse(await _tools.GetTypeMembers("LaserPrinter", nameContains: "PrInT"));
+        Assert.Equal(2, filtered.GetProperty("total").GetInt32());
+        var own = Parse(await _tools.GetTypeMembers("LaserPrinter", declaredOnly: true, nameContains: "print"));
+        Assert.Equal(0, own.GetProperty("total").GetInt32());
+        Assert.False(own.TryGetProperty("inherited", out _));
+    }
+
+    [Fact]
+    public async Task FindUsages_HandlesAmbiguousUnknownAndInvalidRequests()
+    {
+        var ambiguous = Parse(await _tools.FindUsages("Job"));
+        Assert.True(ambiguous.GetProperty("ambiguous").GetBoolean());
+        Assert.Equal(2, ambiguous.GetProperty("candidates").GetArrayLength());
+        Assert.True(Parse(await _tools.FindUsages("Missing")).TryGetProperty("hint", out _));
+        Assert.True(Parse(await _tools.FindUsages("Printer", "js")).TryGetProperty("error", out _));
+        var empty = Parse(await _tools.FindUsages("Printer"));
+        Assert.Empty(empty.GetProperty("results").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task FindUsages_BindsCSharpNamesAndSkipsDeclarationsGeneratedFilesAndText()
+    {
+        const string code = """
+            namespace A { public class Sensor { public int Level { get; set; } } }
+            namespace B { public class Level { } public class Sensor { public int Level { get; set; } } }
+            namespace App
+            {
+                using First = A.Sensor;
+                class Uses
+                {
+                    void Sample(First first, B.Sensor second)
+                    {
+                        first.Level = 7;
+                        second.Level = 5;
+                        _ = "first.Level";
+                        // first.Level = 3;
+                    }
+                }
+            }
+            """;
+        var compilation = TestCompilation.Create(("Readings.cs", code),
+            ("Window.g.cs", "class Generated { int Read(A.Sensor sensor) => sensor.Level; }"));
+        var provider = new IndexProvider(new("Test", TimeSpan.FromSeconds(10)),
+            (_, _) => Task.FromResult<IReadOnlyList<LoadedProject>>([new("TestLibrary", compilation, [])]),
+            NullLogger<IndexProvider>.Instance);
+        await provider.StartAsync(default);
+        var tools = CreateTools(provider.GetIndexAsync(default), TimeSpan.FromSeconds(10));
+        var usages = Parse(await tools.FindUsages("A.Sensor.Level"));
+        var hit = Assert.Single(usages.GetProperty("results").EnumerateArray());
+        Assert.Equal("Readings.cs", hit.GetProperty("filePath").GetString());
+        Assert.Equal(TestCompilation.LineOf(code, "first.Level = 7"), hit.GetProperty("line").GetInt32());
+        var ambiguous = Parse(await tools.FindUsages("Level"));
+        Assert.Equal(3, ambiguous.GetProperty("candidates").GetArrayLength());
+    }
+
+    [Fact]
     public async Task GetTypeMembers_OmitsInheritedMembersWhenNotRequested()
     {
         var root = Parse(await _tools.GetTypeMembers("LaserPrinter", includeInherited: false));
 
         Assert.False(root.TryGetProperty("inherited", out _));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TypeSearch_SharesMethodEvidenceAcrossOverloadsAndUsesTheEffectiveOverride(bool sqlite)
+    {
+        const string code = """
+            public class Reader
+            {
+                /// <summary>Examines a legacy watermark.</summary>
+                public virtual void Inspect() { }
+            }
+            public class Scanner : Reader
+            {
+                /// <remarks>Recovers the archival watermark.</remarks>
+                public override void Inspect() { }
+            }
+            public class Archive
+            {
+                /// <summary>Recovers the archival contents.</summary>
+                public void Read(int index) { }
+                /// <summary>Recovers the archival contents.</summary>
+                public void Read(string key) { }
+                /// <summary>Recovers the archival contents.</summary>
+                public void Read(byte[] key) { }
+            }
+            """;
+        var compilation = TestCompilation.Create(("Scanner.cs", code));
+        var provider = new IndexProvider(new("fixture", TimeSpan.FromSeconds(10), sqlite),
+            (_, _) => Task.FromResult<IReadOnlyList<LoadedProject>>([new("TestLibrary", compilation, [])]),
+            NullLogger<IndexProvider>.Instance);
+        await provider.StartAsync(default);
+        try
+        {
+            var tools = CreateTools(provider.GetIndexAsync(default), TimeSpan.FromSeconds(10));
+            var top = Parse(await tools.SearchLibrary("archival watermark", "Type", 1)).GetProperty("results")[0];
+            Assert.Equal("Scanner", top.GetProperty("name").GetString());
+            Assert.Equal("M:Scanner.Inspect", top.GetProperty("matchedMember").GetProperty("id").GetString());
+            var legacy = Parse(await tools.SearchLibrary("legacy", "Type")).GetProperty("results");
+            Assert.Equal("Reader", Assert.Single(legacy.EnumerateArray()).GetProperty("name").GetString());
+            var method = Parse(await tools.SearchLibrary("M:Scanner.Inspect")).GetProperty("results")[0];
+            Assert.Equal("Method", method.GetProperty("kind").GetString());
+        }
+        finally { await provider.StopAsync(default); }
+    }
+
+    [Fact]
+    public async Task MethodUsages_CountOnlyCallsBoundToTheRequestedDeclaration()
+    {
+        const string code = """
+            using System;
+            public interface ISink { void Emit(string message); }
+            public interface IQueue : ISink { }
+            public class Sink : ISink { public void Emit(string message) { } }
+            class Job
+            {
+                void Run(IQueue queue, Sink sink, dynamic unknown)
+                {
+                    queue?.Emit("interface call");
+                    sink.Emit("implementation call");
+                    unknown.Emit("dynamic receiver");
+                    sink.Emit(1);
+                    Action<string> reference = sink.Emit;
+                    _ = nameof(Sink.Emit);
+                }
+            }
+            """;
+        var compilation = TestCompilation.Create(("Job.cs", code), ("Generated.g.cs",
+            "class Generated { void Run(Sink sink) => sink.Emit(string.Empty); }"));
+        var provider = new IndexProvider(new("fixture", TimeSpan.FromSeconds(10)),
+            (_, _) => Task.FromResult<IReadOnlyList<LoadedProject>>([new("TestLibrary", compilation, [])]),
+            NullLogger<IndexProvider>.Instance);
+        await provider.StartAsync(default);
+        try
+        {
+            var tools = CreateTools(provider.GetIndexAsync(default), TimeSpan.FromSeconds(10));
+            foreach (var (symbol, expression) in new[] { ("IQueue.Emit", "interface call"), ("Sink.Emit", "implementation call") })
+            {
+                var hit = Assert.Single(Parse(await tools.FindUsages(symbol)).GetProperty("results").EnumerateArray());
+                Assert.Equal("Job.cs", hit.GetProperty("filePath").GetString());
+                Assert.Equal(TestCompilation.LineOf(code, expression), hit.GetProperty("line").GetInt32());
+            }
+        }
+        finally { await provider.StopAsync(default); }
     }
 
     [Fact]
@@ -340,6 +493,141 @@ public sealed class LibraryToolsTests : IDisposable
     }
 
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
+
+    [Fact]
+    public async Task Search_GroupsConstructorDocumentationAndFlagsTheAssociatedObsoleteView()
+    {
+        const string code = """
+            namespace Widgets;
+            [System.Obsolete("Use NewPicker")]
+            public class OldPicker
+            {
+                /// <summary>Construct from a calibration certificate.</summary>
+                public OldPicker(string certificate) { }
+                public OldPicker() { }
+            }
+            """;
+        const string xaml = """
+            <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Widgets.OldPicker" />
+            """;
+        var entries = XamlExtractor.Extract("TestLibrary", new("OldPicker.xaml", "OldPicker.xaml"), xaml);
+        var index = new LibraryIndex(TestCompilation.Extract(("OldPicker.cs", code)), entries);
+        var tools = CreateTools(Task.FromResult(index), TimeSpan.FromSeconds(5));
+        var byFunction = Parse(await tools.SearchLibrary("calibration certificate"));
+        Assert.Equal("T:Widgets.OldPicker", Assert.Single(byFunction.GetProperty("results").EnumerateArray()).GetProperty("id").GetString());
+        var hits = Parse(await tools.SearchLibrary("OldPicker")).GetProperty("results").EnumerateArray().ToArray();
+        Assert.Equal(2, hits.Length);
+        Assert.All(hits, h => Assert.Equal("Use NewPicker", h.GetProperty("obsolete").GetString()));
+        var overloads = Parse(await tools.SearchLibrary("OldPicker", kind: "Constructor"));
+        Assert.Equal(2, overloads.GetProperty("totalMatches").GetInt32());
+    }
+
+    [Fact]
+    public async Task ExtensionLookup_BindsNestedNullableAndArrayReceiversExactly()
+    {
+        const string code = """
+            namespace Charts;
+            using System.Collections.Generic;
+            public class Sample { }
+            public static class Extensions
+            {
+                public static int Nested(this List<List<int>> value) => 1;
+                public static int Scalar(this Sample value) => 2;
+                public static int ArrayOnly(this Sample[] value) => 3;
+                public static int NullableOnly(this int? value) => 4;
+            }
+            """;
+        var compilation = TestCompilation.Create(("Extensions.cs", code));
+        var provider = new IndexProvider(new("fixture", TimeSpan.FromSeconds(10)),
+            (_, _) => Task.FromResult<IReadOnlyList<LoadedProject>>([new("TestLibrary", compilation, [])]),
+            NullLogger<IndexProvider>.Instance);
+        await provider.StartAsync(default);
+        try
+        {
+            var tools = CreateTools(provider.GetIndexAsync(default), TimeSpan.FromSeconds(10));
+            async Task<string[]> Matches(string receiver) =>
+                Parse(await tools.FindExtensionMethods(receiver)).GetProperty("matches").EnumerateArray()
+                    .Select(r => r.GetProperty("method").GetProperty("name").GetString()!).ToArray();
+            Assert.Equal(["Nested"], await Matches("List<List<int>>"));
+            Assert.Empty(await Matches("List<List<string>>"));
+            Assert.Equal(["ArrayOnly"], await Matches("Charts.Sample[]"));
+            Assert.Equal(["Scalar"], await Matches("Charts.Sample"));
+            Assert.Equal(["NullableOnly"], await Matches("int?"));
+        }
+        finally
+        {
+            await provider.StopAsync(default);
+        }
+    }
+
+    [Fact]
+    public async Task SourcePages_KeepPrivatePartialDeclarationsAndUnicodeInTheIndexedSnapshot()
+    {
+        var content = string.Concat(Enumerable.Repeat("🚀\\\"", 2400));
+        var literal = "\"\"\"start" + content + "end\"\"\"";
+        var code = "namespace Charts;\npublic partial class Plot\n{\n    private string Describe() => " + literal + ";\n}";
+        var file = Path.Combine(_directory, "Plot.cs");
+        var extra = Path.Combine(_directory, "Plot.Other.cs");
+        var symbols = TestCompilation.Extract((file, code), (extra, "namespace Charts; public partial class Plot { protected int Count => 7; }"));
+        var tools = CreateTools(Task.FromResult(new LibraryIndex(symbols)), TimeSpan.FromSeconds(5));
+        File.WriteAllText(file, "changed after indexing");
+        var outline = Parse(await tools.GetSource("Plot"));
+        Assert.Equal("outline", outline.GetProperty("mode").GetString());
+        Assert.Contains(outline.GetProperty("outline").EnumerateArray(), r =>
+            r.TryGetProperty("accessibility", out var a) && a.GetString() == "Private" && r.GetProperty("name").GetString() == "Describe");
+        var source = new System.Text.StringBuilder();
+        string id = "Plot";
+        string? member = "Describe";
+        int cursor = 0;
+        do
+        {
+            var response = await tools.GetSource(id, member: member, mode: "text", cursor: cursor);
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(response), 1, 8192);
+            var page = Parse(response);
+            source.Append(page.GetProperty("source").GetString());
+            if (!page.TryGetProperty("next", out var next)) break;
+            var offset = next.GetProperty("cursor").GetInt32();
+            Assert.True(offset > cursor);
+            cursor = offset;
+            id = next.GetProperty("name").GetString()!;
+            member = null;
+        } while (true);
+        Assert.Equal("    private string Describe() => " + literal + ";", source.ToString());
+        var selected = Parse(await tools.GetSource("Plot.Describe", range: new SourceRange(4, 4)));
+        Assert.Equal(4, selected.GetProperty("startLine").GetInt32());
+    }
+
+    [Fact]
+    public async Task XamlExample_UsesBoundInstancesAcrossFilesAndReportsMissingAttributes()
+    {
+        const string code = "namespace Widgets; public class Meter { public int Reading { get; set; } public int Counter { get; set; } }";
+        var compilation = TestCompilation.Create(("Meter.cs", code));
+        var paths = new[] { "One.xaml", "Two.xaml" }.Select(n => new XamlFile(Path.Combine(_directory, n), n, true)).ToArray();
+        var prefix = "<Grid xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:ui='clr-namespace:Widgets'>";
+        File.WriteAllText(paths[0].FilePath, prefix + "<ui:Meter Reading='{Binding Flow}' Counter='2'/></Grid>");
+        File.WriteAllText(paths[1].FilePath, prefix + "<ui:Meter Reading='{Binding Rate}'/></Grid>");
+        var provider = new IndexProvider(new("fixture", TimeSpan.FromSeconds(10)),
+            (_, _) => Task.FromResult<IReadOnlyList<LoadedProject>>([new("TestLibrary", compilation, paths, _directory)]),
+            NullLogger<IndexProvider>.Instance);
+        await provider.StartAsync(default);
+        try
+        {
+            var tools = CreateTools(provider.GetIndexAsync(default), TimeSpan.FromSeconds(10));
+            var result = Parse(await tools.GetXamlExample("Meter", ["Counter", "Units"]));
+            Assert.Equal("Reading", result.GetProperty("primaryBindingProperty").GetProperty("name").GetString());
+            Assert.Equal(2, result.GetProperty("primaryBindingProperty").GetProperty("files").GetInt32());
+            Assert.Equal("One.xaml", result.GetProperty("example").GetProperty("filePath").GetString());
+            Assert.Equal("Units", Assert.Single(result.GetProperty("missingProperties").EnumerateArray()).GetString());
+            Assert.Equal("<ui:Meter Reading='{Binding Flow}' Counter='2'/>", result.GetProperty("example").GetProperty("snippet").GetString());
+            var miss = Parse(await tools.GetSymbol("Meter.Value"));
+            Assert.Equal("Reading", miss.GetProperty("suggestions")[0].GetProperty("name").GetString());
+        }
+        finally
+        {
+            await provider.StopAsync(default);
+        }
+    }
 
     private static JsonElement Result(JsonElement root, string name) =>
         root.GetProperty("results").EnumerateArray().Single(r => r.GetProperty("name").GetString() == name);

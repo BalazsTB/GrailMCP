@@ -1,4 +1,5 @@
 <Solution>
-  <Project Path="Library.MCP.csproj" />
+  <Project Path="../Grail.ServerController/Grail.ServerController.csproj" Id="7d935072-e362-4328-8fa5-b0affe83b90b" />
   <Project Path="../Library.MCP.Tests/Library.MCP.Tests.csproj" />
+  <Project Path="Library.MCP.csproj" />
 </Solution>

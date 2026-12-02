@@ -6,7 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Page Remove="Palette.xaml;Ignored.xaml" />
+    <ProjectReference Include="../SampleLibrary/SampleLibrary.csproj" />
+    <Page Remove="Palette.xaml;Ignored.xaml;Loose.xaml" />
+    <Content Include="Loose.xaml" />
     <Resource Include="Palette.xaml" LogicalName="Themes/Palette.xaml" />
     <Page Include="../Shared/DarkButtons.xaml" Link="Themes/Dark.xaml" />
   </ItemGroup>

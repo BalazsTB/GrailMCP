@@ -13,6 +13,8 @@ public class TypeNamesTests
     [InlineData("string", "System.String")]
     [InlineData("int?", "System.Int32")]
     [InlineData("byte[]", "System.Byte")]
+    [InlineData("global::Library.Outer<List<int>>.Inner<Value>", "Library.Outer.Inner")]
+    [InlineData("Library.Outer`1+Inner`2", "Library.Outer.Inner")]
     public void Normalize_ReturnsTheLookupName(string input, string expected)
     {
         Assert.Equal(expected, TypeNames.Normalize(input));

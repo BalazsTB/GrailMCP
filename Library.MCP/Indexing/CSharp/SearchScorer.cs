@@ -47,6 +47,12 @@ public static partial class SearchScorer
     [GeneratedRegex(@"\w+")]
     private static partial Regex WordRegex();
 
+    internal static string ExpandIdentifiers(string text) => WordRegex().Replace(text, word =>
+    {
+        var parts = PartRegex().Matches(word.Value);
+        return parts.Count > 1 ? word.Value + " " + string.Join(" ", parts.Select(p => p.Value)) : word.Value;
+    });
+
     [GeneratedRegex("[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")]
     private static partial Regex PartRegex();
 }

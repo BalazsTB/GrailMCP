@@ -5,14 +5,14 @@ namespace Library.MCP.Indexing;
 
 public static class XamlExtractor
 {
-    private const string Wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
-    private const string Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+    internal const string Wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+    internal const string Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     private sealed record Element(
         string Kind, string Name, string Selector, string ElementType, int Start,
         string? ClassName = null, string? Key = null, string? TargetType = null, string? DataType = null);
 
-    internal static async Task<IReadOnlyList<LibraryEntry>> ReadAsync(string assembly, XamlFile file,
+    internal static async Task<(IReadOnlyList<LibraryEntry> Entries, XamlDocument Document)> ReadAsync(string assembly, XamlFile file,
         CancellationToken cancellationToken)
     {
         using var stream = File.OpenRead(file.FilePath);
@@ -22,13 +22,17 @@ public static class XamlExtractor
         header.Read();
         stream.Position = 0;
         using var reader = new StreamReader(stream, header.Encoding ?? System.Text.Encoding.UTF8);
-        return Extract(assembly, file, await reader.ReadToEndAsync(cancellationToken), cancellationToken);
+        var document = new XamlDocument(await reader.ReadToEndAsync(cancellationToken));
+        return (file.UsageOnly ? [] : Extract(assembly, file, document, cancellationToken), document);
     }
 
     public static IReadOnlyList<LibraryEntry> Extract(string assembly, XamlFile file, string text,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) => Extract(assembly, file, new XamlDocument(text), cancellationToken);
+
+    private static IReadOnlyList<LibraryEntry> Extract(string assembly, XamlFile file, XamlDocument document,
+        CancellationToken cancellationToken)
     {
-        var document = new XamlDocument(text);
+        var text = document.Text;
         var path = file.LogicalPath.Replace('\\', '/');
         var escapedPath = string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
         var escapedAssembly = Uri.EscapeDataString(assembly);
@@ -152,7 +156,7 @@ public static class XamlExtractor
     }
 
     // A quoted attribute may itself contain '>' or '/>'. Preserve the original spelling and line endings.
-    private static int EndOfTag(string text, int offset)
+    internal static int EndOfTag(string text, int offset)
     {
         for (var i = offset; i < text.Length; i++)
         {

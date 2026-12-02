@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="LedgerKit/LedgerKit.csproj" />
+  <Project Path="LedgerJobs/LedgerJobs.csproj" />
+</Solution>

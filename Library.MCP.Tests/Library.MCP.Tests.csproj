@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Library.MCP\Library.MCP.csproj" />
     <ProjectReference Include="Fixtures\SampleLibrary\SampleLibrary.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="Fixtures\LedgerJobs\LedgerJobs.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="Fixtures\ThemeKit\ThemeKit.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
 
