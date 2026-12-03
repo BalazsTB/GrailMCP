@@ -7,6 +7,25 @@ public static class ConfigValidator
 
     private static readonly string[] Extensions = [".csproj", ".sln", ".slnx"];
 
+    public static IReadOnlyList<string> NoteRoots(string? value, string solutionPath, Action<string> warn)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return [];
+        var directory = Path.GetDirectoryName(Path.GetFullPath(solutionPath))!;
+        var roots = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var path in value.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                roots.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, directory)));
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+            {
+                warn($"Skipping invalid notes root '{path}': {ex.Message}");
+            }
+        }
+        return roots.Order(StringComparer.Ordinal).ToArray();
+    }
+
     /// <summary>Returns an error message, or null when the path is valid.</summary>
     public static string? Validate(string? path)
     {

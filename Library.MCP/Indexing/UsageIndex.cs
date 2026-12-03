@@ -30,10 +30,10 @@ internal sealed class UsageIndex
             .ToLookup(r => r.Symbol);
     }
 
-    internal object Find(SymbolIdentity symbol, string? language, int limit)
+    internal object Find(SymbolIdentity symbol, string? language, int limit, IReadOnlyList<ContextReference>? context)
     {
         var hits = _bySymbol[symbol].Where(r => language is null || r.Document.Language == language).ToArray();
-        return new { totalMatches = hits.Length, results = hits.Take(Math.Clamp(limit, 1, 20)).Select(Example) };
+        return new { totalMatches = hits.Length, results = hits.Take(Math.Clamp(limit, 1, 20)).Select(Example), context };
     }
 
     private static UsageExample Example(UsageLocation hit)

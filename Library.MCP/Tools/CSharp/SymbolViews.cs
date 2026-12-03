@@ -64,6 +64,7 @@ public sealed record FullView(
     public string? AssemblyName { get; init; }
     public string? Xmlns { get; init; }
     public object? DependencyProperty { get; init; }
+    public IReadOnlyList<ContextReference>? Context { get; init; }
     public object? Value { get; init; }
     public IReadOnlyList<EnumMemberValue>? EnumMembers { get; init; }
 }
@@ -105,6 +106,7 @@ public static class SymbolViews
         s.ReceiverTypeKey, isGenericReceiver = Flag(s.IsGenericReceiver),
         clrNamespace = s.IsWpfType ? s.Namespace : null, assemblyName = s.IsWpfType ? s.Project : null,
         xmlns = Xmlns(s), dependencyProperty = index.RelativeEvidence(property, s.Project),
+        context = index.ContextLinks.For(s),
     };
 
     private static bool? Flag(bool value) => value ? true : null;

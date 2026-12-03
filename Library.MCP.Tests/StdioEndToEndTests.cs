@@ -4,7 +4,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Library.MCP.Tests;
 
-public class StdioEndToEndTests
+public partial class StdioEndToEndTests
 {
     [Fact]
     public async Task Server_ListsToolsAndSearchesTheFixtureLibrary()
@@ -300,7 +300,7 @@ public class StdioEndToEndTests
         Assert.False(miss.GetProperty("found").GetBoolean());
     }
 
-    private static Task<McpClient> ConnectAsync(string fixturePath, CancellationToken cancellationToken, string engine = "memory")
+    private static Task<McpClient> ConnectAsync(string fixturePath, CancellationToken cancellationToken, string engine = "memory", string? notesRoot = null)
     {
         var outputDirectory = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         var configuration = Path.GetFileName(Path.GetDirectoryName(outputDirectory))!;
@@ -312,7 +312,8 @@ public class StdioEndToEndTests
             Name = "library-mcp",
             Command = "dotnet",
             Arguments = [serverDll],
-            EnvironmentVariables = new Dictionary<string, string?> { ["BASE_LIBRARY_SOLUTION"] = fixture, ["BASE_LIBRARY_SEARCH"] = engine },
+            EnvironmentVariables = new Dictionary<string, string?> { ["BASE_LIBRARY_SOLUTION"] = fixture, ["BASE_LIBRARY_SEARCH"] = engine,
+                ["BASE_LIBRARY_NOTES"] = notesRoot ?? "" },
         });
         return McpClient.CreateAsync(transport, cancellationToken: cancellationToken);
     }

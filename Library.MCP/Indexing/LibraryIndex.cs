@@ -19,6 +19,9 @@ public sealed partial class LibraryIndex : IDisposable
     private readonly ILookup<string, string> _fileProjects;
     private readonly ExternalReceivers _external;
     internal XamlExamples Examples { get; }
+    internal ContextCatalog Context { get; }
+    internal ContextSymbolLinks ContextLinks { get; }
+    internal ContextSearch ContextSearch { get; }
     public IReadOnlyList<LibraryEntry> Entries { get; }
 
     public LibraryIndex(IEnumerable<LibrarySymbol> symbols, IEnumerable<LibraryEntry>? xaml = null)
@@ -26,7 +29,8 @@ public sealed partial class LibraryIndex : IDisposable
 
     internal LibraryIndex(IEnumerable<LibrarySymbol> symbols, IEnumerable<LibraryEntry>? xaml,
         DependencyProperties properties, IEnumerable<UsageLocation> usages, IReadOnlyList<LoadedProject>? projects = null,
-        IReadOnlyList<XamlInstance>? instances = null, bool useSqlite = false)
+        IReadOnlyList<XamlInstance>? instances = null, bool useSqlite = false, ContextCatalog? context = null,
+        Action<string>? warn = null)
     {
         _symbols = symbols.DistinctBy(s => s.Id, StringComparer.Ordinal).ToArray();
         _byFullName = _symbols.ToLookup(s => s.FullName, StringComparer.OrdinalIgnoreCase);
@@ -56,7 +60,18 @@ public sealed partial class LibraryIndex : IDisposable
             .ToLookup(pair => pair.name, pair => pair.entry, StringComparer.Ordinal);
         _searchMembers = _symbols.Where(s => s.IsType).ToDictionary(s => s.Id, PublicSearchMembers);
         _search = Entries.Select(BuildSearchDocument).ToArray();
+        Context = context ?? ContextCatalog.Empty;
+        ContextLinks = new(Context.Notes, _symbols, warn);
         _sqlite = useSqlite ? new(_search) : null;
+        try
+        {
+            ContextSearch = new(Context.Notes, _sqlite);
+        }
+        catch
+        {
+            _sqlite?.Dispose();
+            throw;
+        }
     }
 
     internal string RelativePath(string project, string path) =>
@@ -209,17 +224,19 @@ public sealed partial class LibraryIndex : IDisposable
         var attachedName = symbol.Kind == "Method" && IsDependencyProperty(symbol) && QualifiedMember(query) is { } member
             && !member.Name.Equals(symbol.Name, StringComparison.OrdinalIgnoreCase);
         var id = symbol.Kind == "Method" && !attachedName ? symbol.Identity : _properties.Canonical(symbol.Identity);
-        return _usages.Find(id, language, limit);
+        return _usages.Find(id, language, limit, ContextLinks.For(symbol));
     }
 
-    public SearchResult Search(string query, string? kind, int limit)
+    public SearchResult Search(string query, string? kind, int limit, string? project = null)
     {
         var filter = kind?.Trim();
-        bool Accept(LibraryEntry e) => string.IsNullOrEmpty(filter)
+        var projectName = project?.Trim();
+        bool Accept(LibraryEntry e) => (string.IsNullOrEmpty(projectName) || e.Project.Equals(projectName, StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrEmpty(filter)
             || e.Kind.Equals(filter, StringComparison.OrdinalIgnoreCase)
-                || (filter.Equals("Type", StringComparison.OrdinalIgnoreCase) && e.Details is LibrarySymbol { IsType: true });
+                || (filter.Equals("Type", StringComparison.OrdinalIgnoreCase) && e.Details is LibrarySymbol { IsType: true }));
         var key = query.Trim();
-        if (_byId.TryGetValue(key, out var exact) && (string.IsNullOrEmpty(filter) || Accept(exact)))
+        if (_byId.TryGetValue(key, out var exact) && Accept(exact))
             return new(1, [exact]);
         var terms = SearchScorer.GetTerms(key);
         IEnumerable<(SearchDocument Document, double Score)> Weighted() =>

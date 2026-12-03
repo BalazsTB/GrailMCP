@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Library.MCP.DataModels;
 using Library.MCP.Indexing;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Library.MCP.Tools;
@@ -23,19 +24,36 @@ public sealed partial class LibraryTools(IIndexSource indexSource, IndexOptions 
     };
 
     [McpServerTool(Name = "search_library", ReadOnly = true, Idempotent = true, Destructive = false, OpenWorld = false)]
-    [Description("Discover APIs and XAML resources by functionality. Type hits can include the matching method, property or event. Pass a matching method ID directly to find_usages for a real call site. Results include signatures and dictionary merge URIs.")]
-    public Task<string> SearchLibrary(
+    [Description("Discover APIs and XAML resources by functionality. Type hits can include a method ID for find_usages. With configured notes, use kind Context to find Markdown sections and pass their id and section to read_context.")]
+    public async Task<CallToolResult> SearchLibraryTool(
         [Description("Functionality, symbol or view name, resource key, target/data type, or dictionary path.")] string query,
-        [Description("Optional kind filter: Type, Class, Struct, Interface, Enum, Delegate, Method, Constructor, Property, Field, Event, EnumMember, View, ResourceDictionary, Style, DataTemplate, ControlTemplate, or Resource.")] string? kind = null,
+        [Description("Optional kind filter: Type, Class, Struct, Interface, Enum, Delegate, Method, Constructor, Property, Field, Event, EnumMember, View, ResourceDictionary, Style, DataTemplate, ControlTemplate, Resource, or Context.")] string? kind = null,
         [Description("Maximum number of results, 1 to 50.")] int limit = 20,
-        CancellationToken cancellationToken = default) =>
-        RunAsync(index =>
+        CancellationToken cancellationToken = default,
+        [Description("Optional project name. Context notes match their projects front matter.")] string? project = null,
+        McpServer? server = null)
+    {
+        var links = new List<ResourceLinkBlock>();
+        var text = await RunAsync(index =>
         {
-            var result = index.Search(query, kind, limit);
+            if (string.Equals(kind?.Trim(), "Context", StringComparison.OrdinalIgnoreCase))
+                return SearchContext(index, query, project, limit, links);
+            var result = index.Search(query, kind, limit, project);
             var terms = SearchScorer.GetTerms(query);
             return new { totalMatches = result.TotalMatches, results = result.Results.Select(e => Brief(e, index, terms)),
-                suggestions = result.TotalMatches == 0 ? index.Suggest(query, kind) : null };
+                suggestions = result.TotalMatches == 0 && string.IsNullOrWhiteSpace(project) ? index.Suggest(query, kind) : null };
         }, cancellationToken);
+        // Resource links first appeared in the June 2025 protocol. Older clients use the URI in the text.
+        if (server?.NegotiatedProtocolVersion is "2024-11-05" or "2025-03-26") links.Clear();
+        return new() { Content = [new TextContentBlock { Text = text }, .. links] };
+    }
+
+    public async Task<string> SearchLibrary(string query, string? kind = null, int limit = 20,
+        CancellationToken cancellationToken = default, string? project = null)
+    {
+        var result = await SearchLibraryTool(query, kind, limit, cancellationToken, project);
+        return ((TextContentBlock)result.Content[0]).Text;
+    }
 
     [McpServerTool(Name = "get_symbol", ReadOnly = true, Idempotent = true, Destructive = false, OpenWorld = false)]
     [Description("Look up a known symbol or compare up to 20 names in one call. Includes enum values, xmlns and source-backed binding defaults. Request full detail for raw documentation and base types.")]
@@ -79,7 +97,7 @@ public sealed partial class LibraryTools(IIndexSource indexSource, IndexOptions 
                 return XamlViews.Full(entry, index.ViewClass(entry), detail == "compact" && entry.SourceSpan is { } span
                     ? index.RelativePath(entry.Project, span.FilePath) : null);
             var metadata = index.DependencyProperty(symbol, target);
-            return detail == "full" ? SymbolViews.Full(symbol) with { DependencyProperty = metadata }
+            return detail == "full" ? SymbolViews.Full(symbol) with { DependencyProperty = metadata, Context = index.ContextLinks.For(symbol) }
                 : SymbolViews.Compact(symbol, index, metadata);
         }
         return new { totalMatches = matches.Count, ambiguous = matches.Count > 1 ? (bool?)true : null, results = matches.Take(20).Select(View) };
@@ -134,7 +152,7 @@ public sealed partial class LibraryTools(IIndexSource indexSource, IndexOptions 
                 return SourcePages.Candidates(matches, e => Brief(e, index), AmbiguousSymbolHint);
             var entry = matches[0];
             return SourcePages.Read(entry, (entry.Details as LibrarySymbol)?.Declaration, mode, part, range, cursor);
-        }, cancellationToken, SourcePages.MaxBytes);
+        }, cancellationToken, PageBudget.MaxBytes);
 
     private static object Brief(LibraryEntry entry, LibraryIndex index, IReadOnlyList<string>? terms = null)
     {
@@ -181,6 +199,6 @@ public sealed partial class LibraryTools(IIndexSource indexSource, IndexOptions 
         }
     }
 
-    private static string Serialize(object value) => JsonSerializer.Serialize(value, Json);
+    internal static string Serialize(object value) => JsonSerializer.Serialize(value, Json);
     internal static int ByteSize(object value) => JsonSerializer.SerializeToUtf8Bytes(value, Json).Length;
 }

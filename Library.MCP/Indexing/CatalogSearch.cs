@@ -31,7 +31,7 @@ internal sealed class CreateCatalogSearch : Migration
 }
 
 // One private database per immutable library snapshot. Serialize access to its single connection.
-internal sealed class SqliteCatalogSearch : IDisposable
+internal sealed partial class SqliteCatalogSearch : IDisposable
 {
     private readonly SqliteConnection _connection = new("Data Source=:memory:;Pooling=False");
     private readonly DbContextOptions<SearchContext> _options;

@@ -1,16 +1,18 @@
 # Library.MCP
 
-A local MCP server for finding reusable C# APIs and WPF views, styles, templates
-and resources in a configured library. It builds one in-memory index at startup.
+A local MCP server for finding reusable C# APIs, WPF views and resources, and
+Markdown guidance for a configured library. It builds the index at startup.
 
 The `Library.MCP/DataModels`, `Indexing` and `Tools` folders group code by
-responsibility. Their `CSharp` and `Xaml` subfolders contain language-specific code.
+responsibility. The `CSharp`, `Xaml` and `Context` subfolders hold C# code, WPF markup
+and Markdown note support respectively.
 
 ## Tools
 
 | Tool | Use it to |
 |---|---|
-| `search_library(query, kind?, limit?)` | Discover an API by functionality or a XAML resource by key, target or path. A type hit can identify the public method, property or event that explains the match. Resource hits include merge URIs. |
+| `search_library(query, kind?, limit?, project?)` | Discover an API or XAML resource, or pass `kind="Context"` to search sections of project notes. A type hit can identify a matching member. XAML resource hits include merge URIs. |
+| `read_context(id, section?, part?)` | Read a project note or one section. Follow the returned `next` arguments for subsequent pages. Available when note roots are configured. |
 | `get_symbol(name?, targetType?, names?, detail?)` | Look up one known symbol or compare up to 20 in order. Compact details include summaries, enum values, namespace declarations and dependency-property evidence. Use `detail="full"` for raw XML and inheritance details. |
 | `find_usages(symbol, language?, limit?)` | Find verified C# calls to a method or extension, or XAML and C# uses of a type or property. Each result includes its project, file, line and snippet. |
 | `list_namespaces()` | List the namespaces and their number of public types. |
@@ -96,6 +98,49 @@ Apply `Style="{StaticResource AccentButton}"` on the button. Pass the same ID to
 to retrieve that style’s markup. A bare ambiguous key returns candidates. When a view
 and its C# code-behind share a name, the name resolves to C# and the XAML ID resolves to the view.
 
+### Project context notes
+
+Set `BASE_LIBRARY_NOTES` to one or more Markdown folders separated by a semicolon,
+for example `docs;C:\Notes\Engineering`. Relative paths start at the directory
+containing `BASE_LIBRARY_SOLUTION`. Files under that directory can use ordinary
+Markdown. Each note outside it must opt in with `grail: true` in YAML front matter.
+The scanner skips dot-prefixed subdirectories. Each note ID is its path relative
+to the notes folder, with `/` separators and the `.md` extension removed. If two
+files have the same ID, the server logs their paths and skips both.
+
+```markdown
+---
+grail: true
+description: When the receiving team should append a shipment receipt.
+aliases: [goods-in]
+projects: [LedgerKit]
+symbols:
+  - T:LedgerKit.Journal
+---
+# Receiving shipments
+
+## Recording a receipt
+Append the shipment tracking ID before posting stock.
+```
+
+For a file named `receiving.md`, search with `search_library("posting stock", kind="Context")`,
+then pass its `id` and `section` to `read_context`. Here, the matching section is
+`recording-a-receipt`. An optional `project` filter matches note project tags.
+Hosts with a resource picker can open the same note at `grail://context/receiving`.
+The tool returns up to 8 KiB of JSON per page. Pass the returned `next` arguments
+to continue, or start again at part 1 if the note has changed.
+
+Link a note to code with a documentation comment ID or a trailing wildcard such as
+`M:LedgerKit.Journal.Append*`. A type link also appears on its members. Up to three
+linked notes appear in code lookups. Startup logs identify unknown IDs and patterns
+matching zero or more than 200 symbols.
+
+The server builds search text, symbol links and resource listings at startup. Reads
+use the current file and check that an external note still opts in. Restart after
+adding, renaming or removing files, changing link metadata, or updating text that
+should be searchable. Removing a note or its opt-in prevents live reads, but its
+startup search snippets and metadata can remain visible until restart.
+
 ## Requirements
 
 - .NET 10 SDK to build. .NET 10 runtime to run.
@@ -124,6 +169,7 @@ The server accepts these environment variables.
 | Variable | Value |
 |---|---|
 | `BASE_LIBRARY_SOLUTION` | The path of a `.csproj`, `.sln` or `.slnx` file. Choose a project or solution that builds with MSBuild. |
+| `BASE_LIBRARY_NOTES` | Optional. Semicolon-separated folders containing project context notes. Leave empty to disable note indexing. |
 | `BASE_LIBRARY_SEARCH` | Optional. The default `fts5` uses an EF Core managed, in-memory SQLite database for the current snapshot. Its trigram index matches the same case-insensitive substrings as `memory`; queries with a 2-character term use substring scoring. Select `memory` to use weighted substring scoring on the same fields. |
 
 When the value is a solution, the server keeps one project per assembly name: `x64` first,

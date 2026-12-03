@@ -2,6 +2,7 @@
 
 import argparse
 import concurrent.futures
+import contextlib
 import hashlib
 import itertools
 import json
@@ -127,9 +128,10 @@ def lock_output(path):
     return lock
 
 
-def verify_merlin(server, project, backend):
-    """Check the three-call numeric workflow locally over stdio."""
-    env = dict(os.environ, BASE_LIBRARY_SOLUTION=str(project), BASE_LIBRARY_SEARCH=backend)
+@contextlib.contextmanager
+def local_tools(server, project, backend, notes=""):
+    env = dict(os.environ, BASE_LIBRARY_SOLUTION=str(project), BASE_LIBRARY_SEARCH=backend,
+               BASE_LIBRARY_NOTES=str(notes))
     process = subprocess.Popen(["dotnet", str(server)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, env=env)
     calls = []
@@ -163,6 +165,19 @@ def verify_merlin(server, project, backend):
         request("initialize", dict(protocolVersion="2025-06-18", capabilities={},
                                    clientInfo=dict(name="local-workflow-test", version="1")))
         send(dict(jsonrpc="2.0", method="notifications/initialized"))
+        yield tool, calls
+    finally:
+        process.stdin.close()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def verify_merlin(server, project, backend):
+    """Check the three-call numeric workflow locally over stdio."""
+    with local_tools(server, project, backend) as (tool, calls):
         hits = tool("search_library", query="numeric min max units", limit=3)["results"]
         rank, control = next((i, h) for i, h in enumerate(hits, 1) if h["name"] == "XNumericUpDown" and h["kind"] == "Class")
         example = tool("get_xaml_example", type=control["id"], properties=["DecimalPlaces", "EndContent"])
@@ -185,13 +200,36 @@ def verify_merlin(server, project, backend):
         print(json.dumps(dict(backend=backend, local=True, rank=rank, calls=calls, complete=all(checks))), flush=True)
         if not all(checks):
             raise RuntimeError("Incomplete numeric-control evidence")
-    finally:
-        process.stdin.close()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+
+
+def compare_context_ranking(server, backend):
+    """Compare explicit search with placing a fully matching note before code results."""
+    cases = [
+        ("code", "shipment tracking receipt", "M:LedgerKit.Journal.Append(System.Guid)"),
+        ("code", "durable checkpoint", "E:LedgerKit.ICommitFeed.Sealed"),
+        ("context", "receiving clerk initials", "dock#record-a-receipt"),
+        ("context", "manifest next shift", "dock#seal-the-log"),
+    ]
+    def key(hit):
+        return hit["id"] + ("#" + hit["section"] if hit["kind"] == "Context" else "")
+    def rank(hits, expected):
+        return next((i for i, h in enumerate(hits[:3], 1) if key(h) == expected), None)
+    with local_tools(server, LEDGER, backend, LEDGER.parent / "ContextNotes") as (tool, _):
+        def search(query, **options):
+            return tool("search_library", query=query, limit=50, **options)["results"]
+        for intent, query, expected in cases:
+            code, notes = search(query), search(query, kind="Context")
+            # Probe each term separately so alias and body matches outside the snippet count.
+            eligible = set.intersection(*(
+                {key(h) for h in search(term, kind="Context")} for term in query.split()
+            ))
+            mixed = [h for h in notes if key(h) in eligible][:1] + code
+            explicit = rank(code if intent == "code" else notes, expected)
+            print(json.dumps(dict(backend=backend, intent=intent, query=query, expected=expected,
+                                  explicit_rank=explicit, mixed_rank=rank(mixed, expected),
+                                  displaced_code=[key(h) for h in code[:3] if h not in mixed[:3]])))
+            if explicit is None:
+                raise RuntimeError(f"Expected explicit hit outside top three: {expected}")
 
 
 def replay(executable, server, project, cases, question, backend, repeat, model):
@@ -270,6 +308,8 @@ def main():
     parser.add_argument("--output", type=Path, help="Write the per-session JSONL traces for review.")
     parser.add_argument("--resume", action="store_true", help="Use completed sessions from --output and run remaining trials.")
     parser.add_argument("--merlin-project", type=Path, help="Verify the numeric-control case locally over stdio on this Merlin project.")
+    parser.add_argument("--context-ranking", action="store_true",
+                        help="Compare explicit context search with a mixed top-three ranking locally over stdio.")
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--backend", choices=("memory", "fts5"), action="append")
     parser.add_argument("--repeats", type=int, default=3)
@@ -286,6 +326,10 @@ def main():
     if args.repeats < 1 or args.jobs < 1:
         parser.error("repeats and jobs must be positive.")
     backends = args.backend or (["fts5"] if args.baseline else ["memory", "fts5"])
+    if args.context_ranking:
+        for backend in backends:
+            compare_context_ranking(args.server.resolve(), backend)
+        return
     project = (args.merlin_project or FIXTURE).resolve()
     if not project.is_file():
         parser.error("Select a project file that exists.")

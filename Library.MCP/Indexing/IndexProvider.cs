@@ -12,7 +12,8 @@ public interface IIndexSource
     Task<LibraryIndex> GetIndexAsync(CancellationToken cancellationToken);
 }
 
-public sealed record IndexOptions(string SolutionPath, TimeSpan WaitTimeout, bool UseSqlite = false);
+public sealed record IndexOptions(string SolutionPath, TimeSpan WaitTimeout, bool UseSqlite = false,
+    IReadOnlyList<string>? NoteRoots = null);
 
 /// <summary>Builds the index on a background task when the host starts.</summary>
 public sealed class IndexProvider(
@@ -82,10 +83,14 @@ public sealed class IndexProvider(
             if (symbols.Length == 0 && xaml.Count == 0)
                 throw new InvalidOperationException($"No public symbols found in {options.SolutionPath}.");
 
-            var index = new LibraryIndex(symbols, xaml, properties, usages, projects, instances, options.UseSqlite);
+            void Warn(string diagnostic) => logger.LogWarning("{Diagnostic}", diagnostic);
+            var context = options.NoteRoots is { Count: > 0 } roots
+                ? await ContextCatalog.ScanAsync(options.SolutionPath, roots, Warn, cancellationToken)
+                : ContextCatalog.Empty;
+            var index = new LibraryIndex(symbols, xaml, properties, usages, projects, instances, options.UseSqlite, context, Warn);
             logger.LogInformation(
-                "Library index ready: {Count} symbols in {Seconds:F1} s.",
-                index.Entries.Count,
+                "Library index ready: {Count} entries and {Notes} notes in {Seconds:F1} s.",
+                index.Entries.Count, context.Notes.Count,
                 stopwatch.Elapsed.TotalSeconds);
             _index.TrySetResult(index);
         }

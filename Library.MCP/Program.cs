@@ -42,7 +42,8 @@ if (searchBackend is not ("memory" or "fts5"))
     Console.Error.WriteLine("BASE_LIBRARY_SEARCH must be memory or fts5.");
     return 1;
 }
-builder.Services.AddSingleton(new IndexOptions(Path.GetFullPath(solutionPath!), TimeSpan.FromSeconds(120), searchBackend == "fts5"));
+var noteRoots = ConfigValidator.NoteRoots(Environment.GetEnvironmentVariable("BASE_LIBRARY_NOTES"), solutionPath!, Console.Error.WriteLine);
+builder.Services.AddSingleton(new IndexOptions(Path.GetFullPath(solutionPath!), TimeSpan.FromSeconds(120), searchBackend == "fts5", noteRoots));
 builder.Services.AddSingleton<SolutionLoader>();
 builder.Services.AddSingleton(sp => new IndexProvider(
     sp.GetRequiredService<IndexOptions>(),
@@ -51,14 +52,17 @@ builder.Services.AddSingleton(sp => new IndexProvider(
 builder.Services.AddSingleton<IIndexSource>(sp => sp.GetRequiredService<IndexProvider>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IndexProvider>());
 
-builder.Services
+var mcp = builder.Services
     .AddMcpServer(options =>
     {
         options.ServerInfo = new Implementation { Name = "library-mcp", Version = "1.0.0" };
-        options.ServerInstructions = serverInstructions;
+        options.ServerInstructions = noteRoots.Count == 0 ? serverInstructions : serverInstructions +
+            " For project guidance, search_library with kind Context returns note sections. " +
+            "Call read_context with the note ID and optional section ID to read the instructions.";
     })
     .WithStdioServerTransport()
     .WithTools<LibraryTools>();
+if (noteRoots.Count > 0) mcp.WithContextResources();
 
 await builder.Build().RunAsync();
 return 0;

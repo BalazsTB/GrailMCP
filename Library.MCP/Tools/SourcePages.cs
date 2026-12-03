@@ -7,8 +7,6 @@ public sealed record SourceRange(int StartLine, int EndLine);
 
 internal static class SourcePages
 {
-    internal const int MaxBytes = 8192;
-
     internal static object Read(LibraryEntry? entry, SourceDeclaration? declaration, string mode,
         int? part, SourceRange? range, int cursor)
     {
@@ -69,21 +67,15 @@ internal static class SourcePages
                 source,
                 next = truncated ? new { name = id, mode = "text", part = part ?? 1, range, cursor = stop - start } : null };
         }
-        var initialEnd = from + Math.Min(maxEnd - from, MaxBytes);
+        var initialEnd = from + Math.Min(maxEnd - from, PageBudget.MaxBytes);
         if (initialEnd < end && char.IsLowSurrogate(selected.Text[initialEnd])) initialEnd--;
         var initial = Page(initialEnd);
-        if (initialEnd == end && LibraryTools.ByteSize(initial) <= MaxBytes) return initial;
+        var fits = PageBudget.Fits(initial);
+        if (initialEnd == end && fits) return initial;
         if (mode == "auto" && type?.IsType == true && range is null && cursor == 0)
             return Outline(id, parts, type.SourceMembers, part, 0);
-        if (LibraryTools.ByteSize(initial) <= MaxBytes) return initial;
-        var low = from;
-        var high = initialEnd;
-        while (low < high)
-        {
-            var mid = low + (high - low + 1) / 2;
-            if (LibraryTools.ByteSize(Page(mid)) <= MaxBytes) low = mid;
-            else high = mid - 1;
-        }
+        if (fits) return initial;
+        var low = PageBudget.FindEnd(from, initialEnd, Page);
         if (low < end && char.IsLowSurrogate(selected.Text[low])) low--;
         return low > from ? Page(low) : new ErrorResult("The source location exceeds the response budget.");
     }
@@ -95,7 +87,7 @@ internal static class SourcePages
         foreach (var item in values.Take(20))
         {
             candidates.Add(describe(item));
-            if (LibraryTools.ByteSize(result) <= MaxBytes) continue;
+            if (PageBudget.Fits(result)) continue;
             candidates.RemoveAt(candidates.Count - 1);
             break;
         }
@@ -119,14 +111,8 @@ internal static class SourcePages
         if (cursor > rows.Count) return new ErrorResult("The outline cursor is outside this declaration.");
         object Page(int count) => new { id, mode = "outline", total = rows.Count, outline = rows.Skip(cursor).Take(count),
             next = cursor + count < rows.Count ? new { name = id, mode = "outline", part = selectedPart, cursor = cursor + count } : null };
-        var low = 0;
         var high = Math.Min(rows.Count - cursor, SourceResult.MaxLines);
-        while (low < high)
-        {
-            var mid = low + (high - low + 1) / 2;
-            if (LibraryTools.ByteSize(Page(mid)) <= MaxBytes) low = mid;
-            else high = mid - 1;
-        }
+        var low = PageBudget.FindEnd(0, high, Page);
         if (low == 0 && cursor < rows.Count) return new { id, mode = "outline", total = rows.Count,
             outline = new[] { new { omitted = "Declaration signature exceeds page budget.", row = cursor } },
             next = cursor + 1 < rows.Count ? new { name = id, mode = "outline", part = selectedPart, cursor = cursor + 1 } : null };

@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Library.MCP.Tests;
 
-public class IndexProviderTests
+public partial class IndexProviderTests
 {
     private static readonly IndexOptions Options = new("Library.slnx", TimeSpan.FromSeconds(5));
 

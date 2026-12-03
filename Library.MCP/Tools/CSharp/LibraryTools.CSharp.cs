@@ -117,6 +117,7 @@ public sealed partial class LibraryTools
             return new
             {
                 type = compact ? (object)new { result.Type.Id, result.Type.FullName } : SymbolViews.Full(result.Type) with { EnumMembers = null },
+                context = index.ContextLinks.For(result.Type),
                 total = rows.Length, offset = skip,
                 enumTypes = xaml ? page.Select(r => r.Member.PropertyEnum).OfType<EnumDefinition>().DistinctBy(t => (t.Project, t.Id)) : null,
                 primaryBindingProperty = xaml ? index.Examples.Primary(index, result.Type) : null,

@@ -4,6 +4,16 @@ namespace Library.MCP.Tests;
 
 public class ConfigValidatorTests
 {
+    [Fact]
+    public void NoteRoots_AreRelativeToConfiguredProjectAndIgnoreDuplicateAndEmptySegments()
+    {
+        var projectDirectory = Path.Combine(Path.GetTempPath(), "workspace");
+        var project = Path.Combine(projectDirectory, "Library.csproj");
+        Assert.Equal([Path.Combine(projectDirectory, "docs")],
+            ConfigValidator.NoteRoots(" docs ; ;./docs/;", project, Assert.Fail));
+        Assert.Empty(ConfigValidator.NoteRoots(null, project, Assert.Fail));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
