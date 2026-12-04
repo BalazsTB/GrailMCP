@@ -6,8 +6,9 @@ with Roslyn and gives coding agents tools to find existing functionality before 
 new code.
 
 The `Grail.MCP/DataModels`, `Indexing` and `Tools` folders group code by
-responsibility, with C#-specific code in their `CSharp` subfolders. XAML
-indexing is not implemented yet; `Indexing/Xaml` is reserved for it.
+responsibility, with C#-specific code in their `CSharp` subfolders.
+`Grail.MCP/DataModels/Xaml` is reserved for XAML data models and
+`Grail.MCP/Indexing/Xaml` for XAML indexing.
 =======
 A local MCP server for finding reusable C# APIs, WPF views and resources, and
 Markdown guidance for a configured library. It builds the index at startup.
@@ -172,12 +173,12 @@ dotnet test Grail.MCP\Grail.MCP.slnx
 ## Publish
 
 ```powershell
-dotnet publish Grail.MCP\Grail.MCP.csproj -c Release -o publish\Grail.MCP
+dotnet publish Grail.MCP\Grail.MCP.csproj -c Release
 ```
 
 Do not publish as a single file or self-contained. Roslyn starts MSBuild from the
 `BuildHost-net472` and `BuildHost-netcore` folders next to `Grail.MCP.dll`.
-The Visual Studio folder profile publishes to `publish\Grail.MCP` in this checkout.
+This command and Visual Studio's folder profile both publish to `publish\Grail.MCP` under the repository root.
 
 ## Configuration
 
