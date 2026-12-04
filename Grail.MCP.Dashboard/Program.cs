@@ -1,0 +1,61 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using Grail.MCP.Dashboard;
+using Microsoft.Diagnostics.NETCore.Client;
+
+const string usage = "Usage: Grail.MCP.Dashboard [--pid <server-pid>] [--once]";
+int? pid = null;
+var once = Console.IsOutputRedirected;
+for (var i = 0; i < args.Length; i++)
+{
+    switch (args[i])
+    {
+        case "--help" or "-h":
+            Console.WriteLine(usage);
+            Console.WriteLine("Displays live MCP request and process metrics. --once prints one sample and exits.");
+            return 0;
+        case "--once":
+            once = true;
+            break;
+        case "--pid" when pid is null && i + 1 < args.Length && int.TryParse(args[i + 1], out var value) && value > 0:
+            pid = value;
+            i++;
+            break;
+        default:
+            Console.Error.WriteLine(usage);
+            return 2;
+    }
+}
+
+using var stopping = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) => { e.Cancel = true; stopping.Cancel(); };
+try
+{
+    if (pid is null)
+    {
+        var candidates = ServerDiscovery.Find();
+        if (candidates.Count != 1)
+        {
+            Console.Error.WriteLine(candidates.Count == 0
+                ? "No Grail.MCP server found. Start it from your MCP host or use --pid <server-pid>."
+                : $"Several Grail.MCP servers are running. Use --pid with one of: {string.Join(", ", candidates)}.");
+            return 1;
+        }
+        pid = candidates.Min;
+    }
+
+    using var server = Process.GetProcessById(pid.Value);
+    await ServerMonitor.RunAsync(server, once, stopping.Token);
+    return 0;
+}
+catch (OperationCanceledException) when (stopping.IsCancellationRequested) { return 0; }
+catch (Exception e) when (e is TimeoutException or OperationCanceledException)
+{
+    Console.Error.WriteLine($"No MCP metrics received from PID {pid}. Check the server PID and that .NET diagnostics are enabled.");
+    return 1;
+}
+catch (Exception e) when (e is ArgumentException or InvalidOperationException or DiagnosticsClientException or IOException or UnauthorizedAccessException or Win32Exception)
+{
+    Console.Error.WriteLine($"Could not monitor PID {pid}: {e.Message}");
+    return 1;
+}
