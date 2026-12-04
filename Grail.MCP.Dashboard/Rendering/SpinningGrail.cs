@@ -44,7 +44,7 @@ internal sealed class SpinningGrail
     ];
 
     private static readonly int FrontWidth = Front.Max(row => row.Length);
-    private static readonly Style Cloud = new(Color.Silver);
+    private static readonly Style Cloud = new(Color.DeepSkyBlue3);
     private static readonly Style Gold = new(Color.Gold1);
 
     // The smaller silhouettes retain the rim, foot and gap where uniform scaling would drop them.

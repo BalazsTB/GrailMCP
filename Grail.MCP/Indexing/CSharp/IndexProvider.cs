@@ -1,42 +1,47 @@
 using System.Diagnostics;
 using Microsoft.CodeAnalysis;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Grail.MCP.Indexing;
 
-/// <summary>Gives the tools access to the index, which may still be building.</summary>
+/// <summary>
+/// Gives tools access to the shared index while it is building and after it becomes available.
+/// </summary>
 public interface IIndexSource
 {
+    /// <summary>
+    /// Waits for the index with the calling client's cancellation token.
+    /// </summary>
     Task<LibraryIndex> GetIndexAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Specifies which library to load and how long each tool call can wait for it.
+/// </summary>
 public sealed record IndexOptions(string SolutionPath, TimeSpan WaitTimeout);
 
-/// <summary>Builds the index on a background task when the host starts.</summary>
+/// <summary>
+/// Builds the index on a background task when the server starts.
+/// </summary>
 public sealed class IndexProvider(
     IndexOptions options,
     Func<string, CancellationToken, Task<IReadOnlyList<Compilation>>> loadCompilations,
-    ILogger<IndexProvider> logger) : IIndexSource, IHostedService
+    ILogger<IndexProvider> logger) : IIndexSource
 {
     private readonly TaskCompletionSource<LibraryIndex> _index = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly CancellationTokenSource _stopping = new();
 
+    /// <inheritdoc/>
     public Task<LibraryIndex> GetIndexAsync(CancellationToken cancellationToken) =>
         _index.Task.WaitAsync(cancellationToken);
 
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        _ = Task.Run(() => BuildAsync(_stopping.Token), CancellationToken.None);
-        return Task.CompletedTask;
-    }
+    /// <summary>
+    /// Starts the shared build after the HTTP listener opens and cancels it when the host stops.
+    /// </summary>
+    public void Start(CancellationToken stopping) => _ = Task.Run(() => BuildAsync(stopping));
 
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        _stopping.Cancel();
-        return Task.CompletedTask;
-    }
-
+    /// <summary>
+    /// Publishes the indexed symbols or the load error to every waiting client.
+    /// </summary>
     private async Task BuildAsync(CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();

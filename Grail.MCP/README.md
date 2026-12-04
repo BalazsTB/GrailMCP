@@ -24,7 +24,7 @@ The server indexes public types and their public, protected and protected intern
 
 ## Requirements
 
-- .NET 10 SDK to build. .NET 10 runtime to run.
+- .NET 10 SDK to build. ASP.NET Core Runtime 10 to run the published server.
 - The SDKs and targeting packs required by the indexed project, with NuGet packages restored.
 
 ## Build and test
@@ -36,7 +36,7 @@ dotnet test Grail.MCP\Grail.MCP.slnx
 ## Publish
 
 ```powershell
-dotnet publish Grail.MCP\Grail.MCP.csproj -c Release -o C:\Tools\Grail.MCP
+dotnet publish Grail.MCP\Grail.MCP.csproj -c Release -o publish\Grail.MCP
 ```
 
 Do not publish as a single file or self-contained. Roslyn starts MSBuild from the
@@ -45,9 +45,19 @@ The Visual Studio folder profile publishes to `publish\Grail.MCP` in this checko
 
 ## Configuration
 
-The server reads one environment variable:
+Run the following from the repository root to save the library path, start Grail,
+and register it to start at Windows sign-in under your account.
 
-| Variable | Value |
+```powershell
+.\scripts\Install-GrailServer.ps1 -SolutionPath 'C:\path\to\YourLibrary.csproj'
+```
+
+The installer writes `%LOCALAPPDATA%\Grail.MCP\settings.json`. To carry over
+an existing notes location, pass `-NotesPath`. Use `-ExecutablePath` if you
+published the server to a different folder. For a standalone launch without
+the settings file, set `BASE_LIBRARY_SOLUTION` in the server environment.
+
+| Setting | Value |
 |---|---|
 | `BASE_LIBRARY_SOLUTION` | The path of a `.csproj`, `.sln` or `.slnx` file. Choose a project or solution that builds with MSBuild. |
 
@@ -57,10 +67,11 @@ then `AnyCPU`, then other platforms.
 The server builds the index in the background when it starts. Indexing time depends on the project. Tools wait up to 120 seconds for the index. To see source changes, restart the
 server.
 
-The Windows examples launch `Grail.MCP.exe` directly so Task Manager shows
-`Grail.MCP`. To update an existing host entry, set `command` to the published
-executable and remove the DLL path from `args`. For a portable DLL launch,
-use `dotnet` with the path to `Grail.MCP.dll` as its first argument.
+All local hosts connect to `http://127.0.0.1:48765/mcp` and share one index.
+The Windows task runs `Grail.MCP.exe` in the background and retries after a
+failure. A second launch exits immediately. Closing a client or the dashboard
+leaves the server running. After editing the settings, stop and start the
+`Grail.MCP` task to load the new configuration.
 
 ### Copilot CLI and the Copilot app
 
@@ -69,13 +80,9 @@ Add the server to `~/.copilot/mcp-config.json`:
 ```json
 {
   "mcpServers": {
-    "Grail.MCP": {
-      "type": "local",
-      "command": "C:\\Tools\\Grail.MCP\\Grail.MCP.exe",
-      "args": [],
-      "env": {
-        "BASE_LIBRARY_SOLUTION": "C:\\path\\to\\YourLibrary.csproj"
-      },
+    "Grail MCP": {
+      "type": "http",
+      "url": "http://127.0.0.1:48765/mcp",
       "tools": ["*"]
     }
   }
@@ -89,13 +96,9 @@ Add the server to `.vscode/mcp.json` in the workspace:
 ```json
 {
   "servers": {
-    "Grail.MCP": {
-      "type": "stdio",
-      "command": "C:\\Tools\\Grail.MCP\\Grail.MCP.exe",
-      "args": [],
-      "env": {
-        "BASE_LIBRARY_SOLUTION": "C:\\path\\to\\YourLibrary.csproj"
-      }
+    "Grail MCP": {
+      "type": "http",
+      "url": "http://127.0.0.1:48765/mcp"
     }
   }
 }
@@ -106,10 +109,17 @@ Add the server to `.vscode/mcp.json` in the workspace:
 Add the same `servers` block as for VS Code to `.mcp.json` in the solution folder, or to
 `%USERPROFILE%\.mcp.json` for all solutions.
 
+### Stdio-only clients
+
+A host that only accepts a command can launch the `mcp-proxy` adapter with
+`--transport streamablehttp http://127.0.0.1:48765/mcp` as its arguments.
+Install the adapter on that host first. It forwards calls to the running
+Grail process. [Adapter installation and usage](https://github.com/sparfenyuk/mcp-proxy)
+
 ## Performance dashboard
 
-Start the server from your MCP host, then open the dashboard in a separate terminal
-from the repository root.
+With the shared server running, open the dashboard from the repository root.
+The request totals and timings include all connected clients.
 
 ```powershell
 dotnet run --project Grail.MCP.Dashboard -c Release
@@ -122,9 +132,9 @@ The updated server also reports requests in progress and the longest request.
 Request durations include time spent waiting for the library index. The mean
 includes completed requests with errors. A dash means no request has finished yet.
 
-On Windows and Linux the dashboard also discovers servers launched through
-`dotnet Grail.MCP.dll` or `dotnet Library.MCP.dll`. If several servers are
-running, select one with `--pid`. Use `--once` for a single reading.
+The dashboard discovers the local server automatically, including a
+`dotnet Grail.MCP.dll` launch on Windows or Linux. Use `--pid` to attach
+directly by process ID and `--once` for a single reading.
 
 ```powershell
 dotnet run --project Grail.MCP.Dashboard -c Release -- --pid 1234 --once
@@ -139,10 +149,13 @@ To publish the standalone viewer, run `dotnet publish Grail.MCP.Dashboard -c Rel
 
 ## Troubleshooting
 
-All logs go to stderr. Your MCP client shows them in its server log.
+Check the `Grail.MCP` task in Task Scheduler for its status and last result.
+To see startup and indexing logs, stop the task and run
+`dotnet .\publish\Grail.MCP\Grail.MCP.dll` in a terminal.
 
 | Symptom | Cause |
 |---|---|
-| The server exits with code 1 and a `BASE_LIBRARY_SOLUTION` message. | The variable is not set, the file does not exist, or the extension is not `.csproj`, `.sln` or `.slnx`. |
+| The server exits with code 1 and a `BASE_LIBRARY_SOLUTION` message. | Check the project or solution path in the server settings. |
+| Startup reports another listener on port 48765. | Run `Get-NetTCPConnection -LocalPort 48765 -State Listen` to identify the process using the port. |
 | Tools return `Index unavailable: ...`. | MSBuild could not load the project. Read the log. Make sure that the project builds in Visual Studio. |
 | Tools return `Index is still building. Retry shortly.` | The index was not ready after 120 seconds. Call the tool again. |

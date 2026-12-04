@@ -37,7 +37,7 @@ try
         if (candidates.Count != 1)
         {
             Console.Error.WriteLine(candidates.Count == 0
-                ? "No Grail.MCP server found. Start it from your MCP host or use --pid <server-pid>."
+                ? "No Grail.MCP server found. Start the Grail.MCP scheduled task or launch the server executable."
                 : $"Several Grail.MCP servers are running. Use --pid with one of: {string.Join(", ", candidates)}.");
             return 1;
         }
