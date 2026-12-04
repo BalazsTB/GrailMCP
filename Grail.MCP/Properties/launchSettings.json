@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "Grail.MCP": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:60685;http://localhost:60686"
+    }
+  }
+}
