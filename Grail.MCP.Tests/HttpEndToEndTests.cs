@@ -15,6 +15,7 @@ namespace Grail.MCP.Tests;
 /// <summary>
 /// Exercises the shared server over real loopback connections without occupying the installed server's port.
 /// </summary>
+[Collection("HTTP server")]
 public class HttpEndToEndTests
 {
     private static readonly DirectoryInfo Output = new(AppContext.BaseDirectory);
@@ -43,11 +44,12 @@ public class HttpEndToEndTests
                     Assert.Equal("Grail.MCP", first.ServerInfo?.Name);
                     Assert.Equal("Grail.MCP", second.ServerInfo?.Name);
                     await Task.WhenAll(SearchAsync(first, token), SearchAsync(second, token));
+                    await Task.WhenAll(CheckRelationshipsAsync(first, token), CheckRelationshipsAsync(second, token));
                 }
 
                 var tools = await first.ListToolsAsync(cancellationToken: token);
                 Assert.Equal(
-                    ["find_extension_methods", "get_namespace", "get_source", "get_symbol", "get_type_members", "list_namespaces", "search_library"],
+                    ["find_callers", "find_extension_methods", "find_implementations", "find_usages", "get_index_status", "get_namespace", "get_source", "get_symbol", "get_type_members", "list_namespaces", "read_context", "search_library"],
                     tools.Select(t => t.Name).Order(StringComparer.Ordinal));
             }
 
@@ -55,10 +57,12 @@ public class HttpEndToEndTests
             await using var reconnected = await ConnectAsync(endpoint, "2025-11-25", token);
             await SearchAsync(reconnected, token);
             var snapshot = await ReadDashboardAsync(token);
-            // Three handshakes, three tool calls and one tools/list request.
-            Assert.Matches(@"Completed requests \(since startup\)\s+7\b", snapshot);
+            // Three handshakes, nine tool calls and one tools/list request.
+            Assert.Matches(@"Completed requests \(since startup\)\s+13\b", snapshot);
             Assert.Matches(@"Average request duration\s+[\d.,]+ ms", snapshot);
             Assert.Matches(@"Requests in progress\s+0\b", snapshot);
+            Assert.Contains("Index state", snapshot);
+            Assert.Contains("Ready", snapshot);
             Assert.DoesNotContain("@@", snapshot);
             await reconnected.ListToolsAsync(cancellationToken: token);
         }
@@ -156,6 +160,24 @@ public class HttpEndToEndTests
         var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
         using var json = JsonDocument.Parse(text);
         Assert.True(json.RootElement.GetProperty("totalMatches").GetInt32() > 0, text);
+    }
+
+    /// <summary>
+    /// The standalone sample exposes Batch but has no callers, implementations or other references to it.
+    /// </summary>
+    private static async Task CheckRelationshipsAsync(McpClient client, CancellationToken token)
+    {
+        var arguments = new Dictionary<string, object?> { ["symbol"] = "Batch", ["scope"] = "all" };
+        foreach (var tool in new[] { "find_callers", "find_usages", "find_implementations" })
+        {
+            var result = await client.CallToolAsync(tool, arguments, cancellationToken: token);
+            Assert.False(result.IsError);
+            var response = result.StructuredContent!.Value;
+            Assert.Equal("Batch", response.GetProperty("target").GetProperty("name").GetString());
+            Assert.Equal(0, response.GetProperty("totalMatches").GetInt32());
+            Assert.Empty(response.GetProperty("results").EnumerateArray());
+            arguments["expectedRevision"] = response.GetProperty("index").GetProperty("revision").GetString();
+        }
     }
 
     /// <summary>

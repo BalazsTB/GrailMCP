@@ -1,4 +1,4 @@
-using Grail.MCP.Indexing;
+using Grail.MCP.Indexing.CSharp;
 
 namespace Grail.MCP.Tests;
 

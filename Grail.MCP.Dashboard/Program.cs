@@ -1,18 +1,19 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using Grail.MCP.Dashboard;
+using Grail.MCP.Dashboard.Control;
 using Microsoft.Diagnostics.NETCore.Client;
 
 const string usage = "Usage: Grail.MCP.Dashboard [--pid <server-pid>] [--once]";
 int? pid = null;
-var once = Console.IsOutputRedirected;
+var once = Console.IsOutputRedirected || Console.IsInputRedirected;
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
         case "--help" or "-h":
             Console.WriteLine(usage);
-            Console.WriteLine("Displays live MCP request and process metrics. --once prints one sample and exits.");
+            Console.WriteLine("Opens the Windows control panel. --pid monitors a specific process. --once prints one reading.");
             return 0;
         case "--once":
             once = true;
@@ -31,9 +32,20 @@ using var stopping = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stopping.Cancel(); };
 try
 {
+    if (OperatingSystem.IsWindows() && pid is null && !once)
+    {
+        using var panel = new ControlPanel();
+        await panel.RunAsync(stopping.Token);
+        return 0;
+    }
     if (pid is null)
     {
         var candidates = ServerDiscovery.Find();
+        if (once && candidates.Count == 0)
+        {
+            Console.WriteLine("Grail.MCP  Stopped");
+            return 0;
+        }
         if (candidates.Count != 1)
         {
             Console.Error.WriteLine(candidates.Count == 0

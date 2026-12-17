@@ -1,5 +1,6 @@
-using Grail.MCP.Indexing;
+using Grail.MCP.Indexing.CSharp;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -43,9 +44,10 @@ public class SolutionLoaderTests
     [InlineData("SampleLibrary.slnx")]
     public async Task LoadAsync_ReturnsCompilationsWithParsedDocumentation(string relativePath)
     {
-        var compilations = await _loader.LoadAsync(Path.Combine(FixturesDirectory, relativePath), CancellationToken.None);
-
-        var compilation = Assert.Single(compilations);
+        using var workspace = MSBuildWorkspace.Create();
+        var (solution, selected) = await _loader.OpenAsync(workspace, Path.Combine(FixturesDirectory, relativePath), CancellationToken.None);
+        var compilation = await solution.GetProject(Assert.Single(selected))!.GetCompilationAsync();
+        Assert.NotNull(compilation);
         var batch = Assert.Single(SymbolExtractor.Extract(compilation), s => s.Name == "Batch");
         Assert.Equal("Splits a collection into batches of a fixed size. Useful for bulk database operations.", batch.Summary);
         Assert.Equal("System.Collections.Generic.IEnumerable", batch.ReceiverTypeKey);

@@ -19,18 +19,19 @@ if ($solution.PSIsContainer -or $solution.Extension -notin '.sln', '.slnx', '.cs
 $directory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Grail.MCP'
 [IO.Directory]::CreateDirectory($directory) | Out-Null
 $settingsFile = Join-Path $directory 'settings.json'
-$settings = if (Test-Path -LiteralPath $settingsFile) {
-    Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-} else {
-    [pscustomobject]@{}
-}
-$settings | Add-Member -NotePropertyName BASE_LIBRARY_SOLUTION -NotePropertyValue $solution.FullName -Force
-if ($PSBoundParameters.ContainsKey('NotesPath')) {
-    $settings | Add-Member -NotePropertyName BASE_LIBRARY_NOTES -NotePropertyValue $NotesPath -Force
-}
-
+$editLock = [IO.FileStream]::new("$settingsFile.lock", [IO.FileMode]::OpenOrCreate,
+    [IO.FileAccess]::Write, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
 $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
 try {
+    $settings = if (Test-Path -LiteralPath $settingsFile) {
+        Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    } else {
+        [pscustomobject]@{}
+    }
+    $settings | Add-Member -NotePropertyName BASE_LIBRARY_SOLUTION -NotePropertyValue $solution.FullName -Force
+    if ($PSBoundParameters.ContainsKey('NotesPath')) {
+        $settings | Add-Member -NotePropertyName BASE_LIBRARY_NOTES -NotePropertyValue $NotesPath -Force
+    }
     [IO.File]::WriteAllText($temporary, ($settings | ConvertTo-Json -Depth 32))
     if ([IO.File]::Exists($settingsFile)) {
         [IO.File]::Replace($temporary, $settingsFile, [System.Management.Automation.Language.NullString]::Value)
@@ -38,7 +39,7 @@ try {
         [IO.File]::Move($temporary, $settingsFile)
     }
 } finally {
-    [IO.File]::Delete($temporary)
+    try { [IO.File]::Delete($temporary) } finally { $editLock.Dispose() }
 }
 
 $account = [Security.Principal.WindowsIdentity]::GetCurrent().Name

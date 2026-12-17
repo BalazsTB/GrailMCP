@@ -1,7 +1,12 @@
 using System.Text.Json;
-using Grail.MCP.DataModels;
-using Grail.MCP.Indexing;
-using Grail.MCP.Tools;
+using Grail.MCP.Indexing.Models;
+using Grail.MCP.Indexing.CSharp;
+using Grail.MCP.Indexing.Refresh;
+using Grail.MCP.Indexing.Snapshots;
+using Grail.MCP.Control;
+using Microsoft.CodeAnalysis.Text;
+using ModelContextProtocol.Protocol;
+using Grail.MCP.Tools.CSharp;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Grail.MCP.Tests;
@@ -108,8 +113,8 @@ public sealed class LibraryToolsTests : IDisposable
     [Fact]
     public async Task Tools_KeepAngleBracketsAndQuotesReadable()
     {
-        var symbol = await _tools.GetSymbol("Print");
-        var source = await _tools.GetSource("PrintOld");
+        var symbol = Text(await _tools.GetSymbol("Print"));
+        var source = Text(await _tools.GetSource("PrintOld"));
 
         Assert.Contains("<summary>Prints a document.</summary>", symbol);
         Assert.Contains("[System.Obsolete(\\\"Use Print.\\\")]", source);
@@ -118,7 +123,7 @@ public sealed class LibraryToolsTests : IDisposable
     [Fact]
     public async Task ListNamespaces_ReturnsNamespacesWithTypeCounts()
     {
-        var namespaces = Parse(await _tools.ListNamespaces()).EnumerateArray()
+        var namespaces = Parse(await _tools.ListNamespaces()).GetProperty("namespaces").EnumerateArray()
             .Select(n => n.GetProperty("namespace").GetString() + "=" + n.GetProperty("typeCount").GetInt32());
 
         Assert.Equal(["Lib.Other=1", "Lib.Printing=4"], namespaces);
@@ -239,12 +244,29 @@ public sealed class LibraryToolsTests : IDisposable
         Assert.Contains("id of one candidate", root.GetProperty("hint").GetString());
     }
 
+    /// <summary>
+    /// Renaming or deleting the current file cannot change the bytes returned for a pinned symbol.
+    /// </summary>
+    [Fact]
+    public async Task SourceIsBoundToThePublishedRevision()
+    {
+        File.WriteAllText(_sourcePath, PrintingCode.Replace("Print(", "Wrong("));
+        var source = Parse(await _tools.GetSource("Print", "test:1"));
+        Assert.Contains("Print(", source.GetProperty("source").GetString());
+        Assert.Equal("test:1", source.GetProperty("index").GetProperty("revision").GetString());
+        File.Delete(_sourcePath);
+        Assert.Equal(source.GetRawText(), Parse(await _tools.GetSource("Print")).GetRawText());
+        var mismatch = await _tools.GetSource("Print", "test:2");
+        Assert.True(mismatch.IsError);
+        Assert.Equal("revision_mismatch", Parse(mismatch).GetProperty("code").GetString());
+    }
+
     [Fact]
     public void SourceReader_TruncatesLongDeclarations()
     {
         var path = Path.Combine(_directory, "Big.cs");
         File.WriteAllLines(path, Enumerable.Range(1, 450).Select(i => $"// line {i}"));
-        var symbol = TestSymbols.Type("Lib.Big") with { FilePath = path, StartLine = 1, EndLine = 450 };
+        var symbol = TestSymbols.Type("Lib.Big") with { FilePath = path, StartLine = 1, EndLine = 450, Source = SourceText.From(File.ReadAllText(path)) };
 
         var result = Assert.IsType<SourceResult>(SourceReader.Read(symbol));
 
@@ -297,7 +319,19 @@ public sealed class LibraryToolsTests : IDisposable
     private static LibraryTools CreateTools(Task<LibraryIndex> index, TimeSpan waitTimeout) =>
         new(new FakeIndexSource(index), new IndexOptions("Library.slnx", waitTimeout), NullLogger<LibraryTools>.Instance);
 
-    private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
+    /// <summary>
+    /// Returns the text representation exposed to older hosts.
+    /// </summary>
+    private static string Text(CallToolResult result) => Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+
+    /// <summary>
+    /// Verifies agreement between both representations on each call.
+    /// </summary>
+    private static JsonElement Parse(CallToolResult result)
+    {
+        Assert.Equal(Text(result), result.StructuredContent!.Value.GetRawText());
+        return result.StructuredContent.Value;
+    }
 
     private static JsonElement Result(JsonElement root, string name) =>
         root.GetProperty("results").EnumerateArray().Single(r => r.GetProperty("name").GetString() == name);
@@ -305,8 +339,15 @@ public sealed class LibraryToolsTests : IDisposable
     private static string[] Names(JsonElement array) =>
         array.EnumerateArray().Select(e => e.GetProperty("name").GetString()!).ToArray();
 
+    /// <summary>
+    /// Supplies a controlled compilation or failure to each tool.
+    /// </summary>
     private sealed class FakeIndexSource(Task<LibraryIndex> index) : IIndexSource
     {
-        public Task<LibraryIndex> GetIndexAsync(CancellationToken cancellationToken) => index.WaitAsync(cancellationToken);
+        public IndexStatus Status => new(IndexState.Ready, "test:1");
+
+        /// <inheritdoc/>
+        public async Task<IndexSnapshot> GetSnapshotAsync(CancellationToken cancellationToken) =>
+            new("test:1", DateTimeOffset.UnixEpoch, await index.WaitAsync(cancellationToken), 1, 1, 0, 0, TimeSpan.Zero);
     }
 }

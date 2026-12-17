@@ -1,164 +1,98 @@
 # Grail.MCP
 
-<<<<<<< Updated upstream
-A local MCP server for a configurable C# library. It reads the library source
-with Roslyn and gives coding agents tools to find existing functionality before they write
-new code.
-
-The `Grail.MCP/DataModels`, `Indexing` and `Tools` folders group code by
-responsibility, with C#-specific code in their `CSharp` subfolders.
-`Grail.MCP/DataModels/Xaml` is reserved for XAML data models and
-`Grail.MCP/Indexing/Xaml` for XAML indexing.
-=======
-A local MCP server for finding reusable C# APIs, WPF views and resources, and
-Markdown guidance for a configured library. It builds the index at startup.
-
-The `Grail.MCP/DataModels`, `Indexing` and `Tools` folders group code by
-responsibility. The `CSharp`, `Xaml` and `Context` subfolders hold C# code, WPF markup
-and Markdown note support respectively.
->>>>>>> Stashed changes
+A local MCP server for discovering C# APIs, project guidance and hardware manuals.
+Grail publishes code and Markdown together so a client can follow links using one
+consistent revision. The server indexes only the solution and documentation folders
+you configure.
 
 ## Tools
 
 | Tool | Use it to |
 |---|---|
-<<<<<<< Updated upstream
-| `search_library(query, kind?, limit?)` | Find symbols by functionality or name. |
-| `get_symbol(name)` | Get the signature, documentation, modifiers, base types and source location of a symbol. |
-=======
-| `search_library(query, kind?, limit?, project?)` | Discover an API or XAML resource, or pass `kind="Context"` to search sections of project notes. A type hit can identify a matching member. XAML resource hits include merge URIs. |
-| `read_context(id, section?, part?)` | Read a project note or one section. Follow the returned `next` arguments for subsequent pages. Available when note roots are configured. |
-| `get_symbol(name?, targetType?, names?, detail?)` | Look up one known symbol or compare up to 20 in order. Compact details include summaries, enum values, namespace declarations and dependency-property evidence. Use `detail="full"` for raw XML and inheritance details. |
-| `find_usages(symbol, language?, limit?)` | Find verified C# calls to a method or extension, or XAML and C# uses of a type or property. Each result includes its project, file, line and snippet. |
->>>>>>> Stashed changes
-| `list_namespaces()` | List the namespaces and their number of public types. |
-| `get_namespace(namespaceName, offset?, limit?)` | List the public types in one namespace. |
+| `search_library(query?, kind?, …)` | Find C# symbols by default. Use `Documentation`, `General` or `Hardware` for Markdown. |
+| `get_symbol(name)` | Inspect a declaration, its relationships and linked documentation. |
+| `read_context(id, section?, part?)` | Read a document or section, including links to visible C# symbols. |
+| `get_index_status()` | Check revision, refresh progress, project and document coverage, diagnostics and the last failure. |
+| `find_usages(symbol, kind?)` | Find reference locations, including reads, writes, method references and DI registrations. |
+| `find_callers(symbol)` | Group direct calls and construction sites by caller, with invocation counts. |
+| `find_implementations(symbol)` | Find implementing types or members, derived types and overrides. |
+| `list_namespaces()` | List the namespaces and their number of visible types in the `namespaces` array. |
+| `get_namespace(namespaceName, offset?, limit?)` | List the visible types in one namespace. |
 | `find_extension_methods(typeName)` | Find the extension methods that you can call on a type. For an indexed library type, this includes extensions of its base types and interfaces. For other types, the result lists `receiverTypes`, so you can check their base types and interfaces yourself. |
 | `get_type_members(typeName, includeInherited?)` | List the members of a type, including members inherited from indexed library base types. |
 | `get_source(name)` | Get the C# source of a declaration, including its doc comment (maximum 400 lines). |
 
-The server indexes public types and their public, protected and protected internal members.
+By default, C# discovery shows the public API. See [C# discovery](#c-discovery) for visibility and search options.
 
-<<<<<<< Updated upstream
-=======
-For a known symbol or receiver, go directly to the matching tool. Use `get_symbol(names=["Gauge.Value","Gauge.Caption"])` for independent lookups. Each batch item has its input name and an individual result. Resource and symbol IDs resolve directly. General searches group constructors with their types. Use `kind="Constructor"` for overloads.
+## Project guidance and hardware manuals
 
-For source navigation, pass `name="Gauge", member="IsValueAllowed"` to open a specific declaration. An outline identifies overloads, declaration parts and one-based inclusive line ranges. Use `mode="text"` and optionally `range={"startLine":10,"endLine":25}` within a selected part. Pass the returned `next` object as the arguments to `get_source` for the following page.
+Set the **Notes folders** field in the dashboard or use the installer with
+`-NotesPath 'docs;D:\Engineering\Hardware'`. Relative folders start at the configured
+solution or project directory. Restart the server after changing folders. The same
+external hardware library can be shared across solutions. Leave the setting empty
+to disable documentation indexing.
 
-### Looking up a control or property
+Copy a [general note](docs/templates/general.md) or [hardware manual](docs/templates/hardware.md)
+into a configured folder and replace the example values. Use UTF-8 Markdown with a
+leading YAML block. Only files with `grail: true` are indexed. Removing that flag
+withdraws the document from the next revision.
 
-If the control name is unknown, search once by functionality. `get_xaml_example(type="XNumericUpDown", properties=["Text","DecimalPlaces","EndContent"])` returns one original opening tag and identifies any requested attributes it lacks. The primary binding property comes from declared metadata or the uniquely most frequent writable binding target seen in at least two files on that exact control.
+| Field | General | Hardware |
+| --- | --- | --- |
+| `grail` | Required, `true` | Required, `true` |
+| `kind` | Required, `General` | Required, `Hardware` |
+| `title` | Required | Required |
+| `description` | Optional text | Optional text |
+| `aliases`, `tags`, `projects`, `symbols` | Optional lists | Optional lists |
+| `manufacturer` | — | Required text |
+| `models` | — | Required list with at least one model |
+| `category`, `documentRevision`, `source` | — | Optional text |
+| `protocols`, `firmware` | — | Optional lists |
 
-Use `get_type_members(typeName="XNumericUpDown", names=["Text","MinValue","MaxValue","CanBeEmpty","DecimalPlaces","EndContent"], xamlSettableOnly=true)` for defaults, enum choices and effective binding flags together. Public writable CLR properties and verified attached setters qualify. Use `includeXamlMetadata=true` to include the same facts while also inspecting read-only members. Related enum choices appear once per page.
+Quote version strings and identifiers to preserve punctuation and leading zeros.
+The optional `source` is a citation only. Grail never opens a referenced PDF or URL.
+Keep commands, register tables and error codes in the Markdown itself.
 
-Pass a control name to `get_symbol` to get `clrNamespace`, `assemblyName`, and a paste-ready
-`xmlns` declaration. For example, `XNumericUpDown` in Merlin returns
-`xmlns:cc="clr-namespace:Labman.UserInterface.CustomControls;assembly=Labman.Merlin"`.
-Both `XNumericUpDown.NumberCategory` and `XNumericUpDown+NumberCategory` return the
-same enum members and their numeric values in declaration order. Exact symbol IDs also work.
+### Find and read a manual
 
-Use `find_usages("XNumericUpDown.ValidationCounter", language="xaml")` to see examples with
-file paths, one-based line numbers, and source excerpts. Set `language="cs"` for C# or
-omit it for both. The default limit is 5, the maximum is 20, and `totalMatches` counts
-all verified hits for the selected language. C# references use Roslyn symbol binding.
-For a service discovered with `kind="Type"`, pass the method's `matchedMember.id` directly
-to `find_usages`. Both extension-call spellings resolve to the same method. Overloaded
-names return candidate IDs. A resolved method with zero explicit calls returns an empty
-`results` array. An unresolved name returns `found: false` with suggestions.
-Use the attached property name (`Owner.Property`) for property usage across both
-languages and the accessor name (`Owner.SetProperty`) for explicit C# calls to that setter.
-XAML usage search reads evaluated WPF `Page`, `Resource`, `ApplicationDefinition`, and
-`.xaml` `Content` items, including linked files.
-XAML examples include control elements, property assignments, attached properties,
-style setters, and explicit type references. A binding assignment counts as a use of
-its target property. Source paths require a resolvable source, such as `ElementName` or
-`RelativeSource Self`. An ordinary `{Binding Value}` with an unknown data context
-supplies no evidence about which `Value` property it reads.
+1. Call `search_library(kind="Hardware", query="E-104", model="MX-200")`.
+2. Pass the returned `id`, `section` and `index.revision` to
+   `read_context(id="ExampleAutomation/MX-200", section="error-codes", expectedRevision="…")`.
+   Omit `section` for the entire Markdown body. Sections run from one heading to
+   the next heading. The breadcrumb identifies the parent headings.
+3. Pass the complete `next` object as the arguments for each subsequent call.
+   Each part contains up to 8 KiB of UTF-8 Markdown. For `revision_mismatch`,
+   repeat the search and start reading from the new revision.
 
-Use `get_type_members("XNumericUpDown", kind="Property", nameContains="Validation")` to
-inspect a short list. Filters ignore case. Pass `declaredOnly=true` or `includeInherited=false`
-to restrict it to the named type. Use `nextOffset` for the next page of the filtered
-`total`, and `compact=false` for member IDs, modifiers, and the full type header.
-The maximum page size is 100.
+Use `kind="General"` for guidance or `kind="Documentation"` to search both.
+Use `project` to match a project tag. Hardware filters are `manufacturer`, `model`,
+`category`, `protocol` and `firmware`. Filters require complete case-insensitive
+values. A firmware version is a documented value, with no inferred compatibility.
+Without a query, supply at least one filter to get one result per matching document.
+Text searches return matching sections. Use `limit`, `offset` and `nextOffset` to page.
 
-For a dependency property, pass `Type.Property` or its backing field ID to `get_symbol`.
-Attached names such as `ButtonAssist.IsBusy` also work. Qualified names use the named
-control as the target. Pass `targetType` to inspect an override when starting from a field
-ID. The `dependencyProperty` result includes the registered value type, known default,
-two-way flag, callback evidence, and registration or override locations. For example,
-`XNumericUpDown.ValidationCounter` inherits an `Int32` default of `0` and two-way binding
-from `XTextBox`. An explicit null default has `defaultValueKnown=true`. A computed default
-has `defaultValueKnown=false` and its source expression when available. A null
-`bindsTwoWayByDefault` means the indexed source could not establish the flag.
-When a control overrides a framework property, its qualified name also exposes the
-library’s override expression and location, even when the original registration is external.
+### Connect documentation to code
 
-### Reusing WPF resources
+Put exact compiler IDs such as `T:WarehouseControl.Devices.BarcodeScanner` in the
+`symbols` list. Copy the complete project-qualified `id` from `get_symbol` when
+multiple assemblies contain the same documentation ID. Quote IDs containing commas
+in inline YAML lists. A type link appears on its members too. `get_symbol` returns
+`documentationLinks`. Use `read_context` to follow links back to code, optionally
+setting `scope`, `project` and `includeTests` to filter the visible symbols.
 
-The index reads the selected projects’ evaluated WPF `Page` and `.xaml` `Resource` items.
-Searchable kinds include `View`, `ResourceDictionary`, `Resource`, `Style`, `ControlTemplate`
-and `DataTemplate`. Standalone dictionaries expose their direct entries. An explicit `x:Key`
-identifies a resource. Implicit styles use `TargetType` and implicit data templates use `DataType`.
-View-local resources, nested controls and attached-property assignments are visible in the enclosing markup.
+### Refresh and troubleshooting
 
-For example, the test library defines `AccentButton` in both `Themes/Light.xaml` and
-`Themes/Dark.xaml`. Search for `AccentButton` with kind `Style` and select the result by its
-`logicalPath`. Use the search hit’s `mergeUri` in the consuming project’s merged dictionaries.
+Document IDs are relative paths with forward slashes and no `.md` extension.
+Overlapping folders use the outermost root. If two files have the same ID, rename
+one so both can be indexed. Hidden, linked, `bin` and `obj` entries are excluded.
 
-```xml
-<ResourceDictionary.MergedDictionaries>
-    <ResourceDictionary Source="/ThemeKit;component/Themes/Dark.xaml"/>
-</ResourceDictionary.MergedDictionaries>
-```
+Markdown changes refresh automatically without rebuilding C#. The server publishes
+the content, search results and code links together. Check `get_index_status()`
+or the dashboard for document, section, link and warning counts. The server logs
+identify invalid documents, conflicting IDs and unresolved links. Correcting a
+file triggers another refresh. A broken symbol link leaves its document readable.
+An invalid document is excluded until corrected.
 
-Apply `Style="{StaticResource AccentButton}"` on the button. Pass the same ID to `get_source`
-to retrieve that style’s markup. A bare ambiguous key returns candidates. When a view
-and its C# code-behind share a name, the name resolves to C# and the XAML ID resolves to the view.
-
-### Project context notes
-
-Set `BASE_LIBRARY_NOTES` to one or more Markdown folders separated by a semicolon,
-for example `docs;C:\Notes\Engineering`. Relative paths start at the directory
-containing `BASE_LIBRARY_SOLUTION`. Files under that directory can use ordinary
-Markdown. Each note outside it must opt in with `grail: true` in YAML front matter.
-The scanner skips dot-prefixed subdirectories. Each note ID is its path relative
-to the notes folder, with `/` separators and the `.md` extension removed. If two
-files have the same ID, the server logs their paths and skips both.
-
-```markdown
----
-grail: true
-description: When the receiving team should append a shipment receipt.
-aliases: [goods-in]
-projects: [LedgerKit]
-symbols:
-  - T:LedgerKit.Journal
----
-# Receiving shipments
-
-## Recording a receipt
-Append the shipment tracking ID before posting stock.
-```
-
-For a file named `receiving.md`, search with `search_library("posting stock", kind="Context")`,
-then pass its `id` and `section` to `read_context`. Here, the matching section is
-`recording-a-receipt`. An optional `project` filter matches note project tags.
-Hosts with a resource picker can open the same note at `grail://context/receiving`.
-The tool returns up to 8 KiB of JSON per page. Pass the returned `next` arguments
-to continue, or start again at part 1 if the note has changed.
-
-Link a note to code with a documentation comment ID or a trailing wildcard such as
-`M:LedgerKit.Journal.Append*`. A type link also appears on its members. Up to three
-linked notes appear in code lookups. Startup logs identify unknown IDs and patterns
-matching zero or more than 200 symbols.
-
-The server builds search text, symbol links and resource listings at startup. Reads
-use the current file and check that an external note still opts in. Restart after
-adding, renaming or removing files, changing link metadata, or updating text that
-should be searchable. Removing a note or its opt-in prevents live reads, but its
-startup search snippets and metadata can remain visible until restart.
-
->>>>>>> Stashed changes
 ## Requirements
 
 - .NET 10 SDK to build. ASP.NET Core Runtime 10 to run the published server.
@@ -171,6 +105,20 @@ dotnet test Grail.MCP\Grail.MCP.slnx
 ```
 
 ## Publish
+
+On Windows, open the repository's **`build`** folder and double-click **Grail Dashboard**
+or **Grail MCP Server**. The dashboard can start the server directly with **X**.
+The server runs in the background. Both shortcuts point to the Release executables in
+`publish\Grail.MCP.Dashboard` and `publish\Grail.MCP`. Keep each executable together
+with its dependencies.
+
+To refresh both apps and their shortcuts, close the dashboard and run
+`./scripts/Publish-Grail.ps1` from PowerShell with the server stopped. If this checkout's
+installed server is running, use `./scripts/Publish-Grail.ps1 -Restart` in PowerShell
+7.6 or later to drain requests, switch builds and verify the restart. Previous binaries
+are kept under `artifacts`. Publishing preserves the existing settings and task registration.
+
+To publish only the server, run the following command.
 
 ```powershell
 dotnet publish Grail.MCP\Grail.MCP.csproj -c Release
@@ -197,23 +145,63 @@ the settings file, set `BASE_LIBRARY_SOLUTION` in the server environment.
 | Setting | Value |
 |---|---|
 | `BASE_LIBRARY_SOLUTION` | The path of a `.csproj`, `.sln` or `.slnx` file. Choose a project or solution that builds with MSBuild. |
-<<<<<<< Updated upstream
-=======
-| `BASE_LIBRARY_NOTES` | Optional. Semicolon-separated folders containing project context notes. Leave empty to disable note indexing. |
-| `BASE_LIBRARY_SEARCH` | Optional. The default `fts5` uses an EF Core managed, in-memory SQLite database for the current snapshot. Its trigram index matches the same case-insensitive substrings as `memory`; queries with a 2-character term use substring scoring. Select `memory` to use weighted substring scoring on the same fields. |
->>>>>>> Stashed changes
+| `BASE_LIBRARY_NOTES` | Optional. Semicolon-separated folders for general notes and hardware manuals. |
 
 When the value is a solution, the server keeps one project per assembly name: `x64` first,
 then `AnyCPU`, then other platforms.
 
-The server builds the index in the background when it starts. Indexing time depends on the project. Tools wait up to 120 seconds for the index. To see source changes, restart the
-server.
+### C# discovery
+
+Start with `search_library(query="atomic file replacement", kind="Method", mode="intent")`.
+The local search index ranks terms from names, signatures, documentation, identifiers,
+bound calls, recognised behaviours and caller names. The default `mode="auto"` combines
+name and intent matches. Use `mode="identifier"` for names without behavioural expansion.
+Use `explain=false` to omit match details. A suggestion is a weak match. Inspect source
+before reusing it.
+
+Discovery accepts `scope="public"` (default), `"internal"` (also assembly-visible
+declarations) or `"all"` (also private helpers). Containing types restrict their
+members' visibility. Set `includeTests=false` to exclude test projects, or `project`
+to a project or assembly name. Test classification uses the build flag when available
+and otherwise checks for known test framework references.
+
+Use the returned project-qualified `id` to select one overload or distinguish projects
+with identical documentation IDs. Keep the scope and pass `index.revision` as
+`expectedRevision` to subsequent tools. For example, to trace configuration validation,
+call `find_callers(symbol="ConfigValidator.Validate", scope="all", includeTests=false)`.
+On ambiguity, retry with one candidate's `id`. Relationship filters for project and tests
+apply to returned locations so you can find callers in a different project.
+
+Search and relationship pages use `limit` (1–50) and zero-based `offset`. Continue with
+`nextOffset` when present. Relationship rows include a source excerpt and one-based
+line and column. Calls are bound statically. For an interface, inspect callers of the
+contract as well as its implementations. Constructor injection and DI registrations
+are marked `Inferred`. Dynamic dispatch, reflection and runtime wiring can leave gaps.
+Check `get_index_status()` for unresolved calls and coverage counts.
+
+### Automatic C# index refresh
+
+The server indexes the configured library after HTTP startup. Saving a C# file refreshes
+the affected projects and their dependants. Changes to project membership, build settings
+or Git branches cause a full reload. The watcher batches saves for 500 ms, up to three
+seconds per batch. A fingerprint scan every minute catches missed changes.
+
+Each discovery result includes `index.revision`, `index.indexedAt` and `index.hasWarnings`.
+Source comes from the same immutable Roslyn text as the declaration. Pass the returned
+revision as `expectedRevision` on related calls. On `revision_mismatch`, repeat discovery.
+Revisions identify snapshots within a server lifetime, including uncommitted edits.
+
+After Grail observes a change, new discovery calls wait up to 120 seconds for a current
+snapshot. `get_index_status` responds immediately, even during startup or a failed reload.
+A failed build returns `index_unavailable`. Retries run after 2, 5, 15 and then every 60
+seconds, or sooner on a new change. A timeout returns `index_timeout`. Check the dashboard
+or status tool for details. Declaration errors can leave gaps in a usable snapshot.
+Changing the configured library path still requires restarting the server.
 
 All local hosts connect to `http://127.0.0.1:48765/mcp` and share one index.
 The Windows task runs `Grail.MCP.exe` in the background and retries after a
 failure. A second launch exits immediately. Closing a client or the dashboard
-leaves the server running. After editing the settings, stop and start the
-`Grail.MCP` task to load the new configuration.
+leaves the server running. Use **Restart** in the dashboard to load saved settings.
 
 ### Copilot CLI and the Copilot app
 
@@ -258,14 +246,36 @@ A host that only accepts a command can launch the `mcp-proxy` adapter with
 Install the adapter on that host first. It forwards calls to the running
 Grail process. [Adapter installation and usage](https://github.com/sparfenyuk/mcp-proxy)
 
-## Performance dashboard
+## Local control panel
 
-With the shared server running, open the dashboard from the repository root.
-The request totals and timings include all connected clients.
+Open the dashboard from the repository root. On Windows it opens even when the
+server is stopped. The request totals and timings include all connected clients.
 
 ```powershell
 dotnet run --project Grail.MCP.Dashboard -c Release
 ```
+
+| Key | Action |
+|---|---|
+| **S** | Start the installed Grail.MCP Windows task and attach when the server is listening. |
+| **X** | Start the published `Grail.MCP.exe` directly under your Windows account and attach. |
+| **T** | Stop admitting requests, finish active responses, and return to the stopped panel. |
+| **R** | Restart using the method this dashboard used to start the running server. When attaching to a server started elsewhere, choose the executable or the task before shutdown. |
+| **E** | Edit the Merlin project or solution and optional notes folders. |
+| **Q** | Close the dashboard. The server continues running. |
+
+In a repository checkout, **X** runs `publish\Grail.MCP\Grail.MCP.exe` with the
+repository root as its working directory. For a standalone installation, keep
+the published `Grail.MCP.Dashboard` and `Grail.MCP` folders side by side.
+Direct starts work without registering a scheduled task. **Save and restart now**
+uses the same launch method as **R**.
+
+The server accepts control commands through a local named pipe restricted to its
+Windows account. This also works for a manually launched server. While stopped,
+you can save settings for the next start. While running, choose **Save for next
+start** or **Save and restart now**. The editor accepts semicolon-separated notes
+folders and resolves relative notes paths against the project or solution folder.
+This build stores those paths for configuration and indexes C# source.
 
 An ASCII grail spins while the live dashboard is connected. Metrics refresh once
 per second. The dashboard shows server uptime, completed
@@ -274,9 +284,8 @@ The updated server also reports requests in progress and the longest request.
 Request durations include time spent waiting for the library index. The mean
 includes completed requests with errors. A dash means no request has finished yet.
 
-The dashboard discovers the local server automatically, including a
-`dotnet Grail.MCP.dll` launch on Windows or Linux. Use `--pid` to attach
-directly by process ID and `--once` for a single reading.
+Use `--pid` for the diagnostics viewer on Windows or Linux and `--once` for a
+single reading. Redirected output also produces one reading.
 
 ```powershell
 dotnet run --project Grail.MCP.Dashboard -c Release -- --pid 1234 --once

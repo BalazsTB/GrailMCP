@@ -30,6 +30,29 @@ internal sealed class ServerDisplay(Process server)
         var table = new Table().NoBorder().HideHeaders()
             .AddColumn("Metric").AddColumn(new TableColumn("Value").RightAligned());
         table.AddRow("Uptime", $@"{(int)uptime.TotalDays}d {uptime:hh\:mm\:ss}");
+        if (requests.Index is { } index)
+        {
+            table.AddRow("Index state", index.State.ToString());
+            if (index.Revision is { } revision)
+            {
+                table.AddRow("Index revision", Markup.Escape(revision.Split(':')[^1]));
+                table.AddRow("Last refreshed", $"{index.AgeSeconds:N0} s ago");
+                table.AddRow("Projects / documents / symbols",
+                    $"{index.ProjectCount:N0} / {index.DocumentCount:N0} / {index.SymbolCount:N0}");
+                table.AddRow("Internal / private symbols", $"{index.InternalSymbolCount:N0} / {index.PrivateSymbolCount:N0}");
+                table.AddRow("References / search documents", $"{index.RelationshipCount:N0} / {index.SearchDocumentCount:N0}");
+                table.AddRow("General / hardware / sections",
+                    $"{index.GeneralDocumentationCount:N0} / {index.HardwareManualCount:N0} / {index.DocumentationSectionCount:N0}");
+                table.AddRow("Doc links / unresolved / warnings",
+                    $"{index.DocumentationLinkCount:N0} / {index.UnresolvedDocumentationLinkCount:N0} / {index.DocumentationWarningCount:N0}");
+                table.AddRow("Extraction", $"{index.ExtractionMs:N0} ms");
+                table.AddRow("Refresh", $"{index.RefreshType} ({index.LastRefreshDurationMs:N0} ms)");
+            }
+            table.AddRow("Pending changes", $"{index.PendingChanges:N0}");
+            table.AddRow("Warnings / errors", $"{index.WarningCount:N0} / {index.ErrorCount:N0}");
+            if (index.LastError is { } error)
+                table.AddRow("Last index failure", Markup.Escape(error.Length > 100 ? error[..100] + "…" : error));
+        }
         var period = requests.SinceStartup ? "since startup" : "since attach";
         table.AddRow($"Completed requests [grey]({period})[/]", $"[bold]{requests.Completed:N0}[/]");
         table.AddRow("Average request duration", requests.Completed == 0 ? "—" : $"{requests.MeanMs:N2} ms");
@@ -46,20 +69,20 @@ internal sealed class ServerDisplay(Process server)
     /// <summary>
     /// Draws a snapshot or adds the current grail frame to a live reading.
     /// </summary>
-    public Panel Render(Table metrics, TimeSpan? animationTime = null)
+    public Panel Render(Table metrics, TimeSpan? animationTime = null, int footerLines = 0)
     {
-        var body = animationTime is TimeSpan elapsed ? ArrangeLiveFrame(metrics, elapsed) : metrics;
+        var body = animationTime is TimeSpan elapsed ? ArrangeLiveFrame(metrics, elapsed, footerLines) : metrics;
         return new Panel(body).Header($"[bold cyan]Grail.MCP[/]  PID {server.Id}").RoundedBorder();
     }
 
     /// <summary>
     /// Places the largest fitting grail beside the readings, or beneath them in a narrow terminal.
     /// </summary>
-    private static IRenderable ArrangeLiveFrame(Table metrics, TimeSpan elapsed)
+    private static IRenderable ArrangeLiveFrame(Table metrics, TimeSpan elapsed, int footerLines)
     {
         const int columnGap = 2;
         var width = Math.Max(1, AnsiConsole.Profile.Width - 4); // Panel borders and horizontal padding.
-        var height = AnsiConsole.Profile.Height - 3; // Leave room for the borders and terminal cursor.
+        var height = AnsiConsole.Profile.Height - 3 - footerLines;
         var options = RenderOptions.Create(AnsiConsole.Console);
         IRenderable table = metrics;
         var tableWidth = table.Measure(options, width).Max;

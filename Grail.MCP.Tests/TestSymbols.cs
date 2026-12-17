@@ -1,4 +1,4 @@
-using Grail.MCP.DataModels;
+using Grail.MCP.Indexing.Models;
 
 namespace Grail.MCP.Tests;
 

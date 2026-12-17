@@ -32,7 +32,8 @@ internal static class ServerMonitor
         var client = new DiagnosticsClient(server.Id);
         using var attach = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         attach.CancelAfter(TimeSpan.FromSeconds(10));
-        using var session = await client.StartEventPipeSessionAsync(provider, requestRundown: false, circularBufferMB: 4, attach.Token);
+        using var session = await client.StartEventPipeSessionAsync(
+            new[] { provider, new EventPipeProvider(RequestInstruments.IndexProvider, EventLevel.Informational) }, requestRundown: false, circularBufferMB: 4, attach.Token);
         using var events = new EventPipeEventSource(session.EventStream);
         var readings = new RequestReadings(clientId);
         events.Dynamic.All += readings.Receive;

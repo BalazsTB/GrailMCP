@@ -1,5 +1,8 @@
 <Solution>
   <Project Path="Grail.MCP.csproj" />
+  <Project Path="../Grail.MCP.Control/Grail.MCP.Control.csproj" />
   <Project Path="../Grail.MCP.Dashboard/Grail.MCP.Dashboard.csproj" />
   <Project Path="../Grail.MCP.Tests/Grail.MCP.Tests.csproj" />
+  <Project Path="../Grail.MCP.Indexing/Grail.MCP.Indexing.csproj" />
+  <Project Path="../Grail.MCP.Documentation/Grail.MCP.Documentation.csproj" />
 </Solution>

@@ -1,10 +1,12 @@
 using System.Globalization;
+using Grail.MCP.Control;
+using System.Text.Json;
 using Grail.MCP.Diagnostics;
 using Microsoft.Diagnostics.Tracing;
 
 namespace Grail.MCP.Dashboard;
 
-internal sealed record RequestReading(bool SinceStartup, long Completed, double MeanMs, int? Active, double? MaxMs);
+internal sealed record RequestReading(bool SinceStartup, long Completed, double MeanMs, int? Active, double? MaxMs, IndexStatus? Index = null);
 
 // EventPipe calls Receive on one thread. Publish a complete, immutable reading to the display thread.
 internal sealed class RequestReadings(string clientId)
@@ -14,6 +16,7 @@ internal sealed class RequestReadings(string clientId)
     private const string OperationDuration = "mcp.server.operation.duration";
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private RequestReading? _latest;
+    private IndexStatus? _index;
     private long? _lifetimeCompleted;
     private double _lifetimeMeanMs;
     private int _active;
@@ -28,6 +31,11 @@ internal sealed class RequestReadings(string clientId)
 
     public void Receive(TraceEvent data)
     {
+        if (data.ProviderName == RequestInstruments.IndexProvider && (int)data.ID == 1)
+        {
+            _index = JsonSerializer.Deserialize<IndexStatus>((string)data.PayloadValue(0));
+            return;
+        }
         if (data.ProviderName != Provider) return;
         if ((data.EventName == "MultipleSessionsNotSupportedError" && (string?)data.PayloadByName("runningSessionId") != "SHARED") ||
             (data.EventName == "MultipleSessionsConfiguredIncorrectlyError" && (string?)data.PayloadByName("clientId") == clientId))
@@ -69,7 +77,7 @@ internal sealed class RequestReadings(string clientId)
                 break;
             case "Collection/Stop":
                 if (_lifetimeCompleted is long count)
-                    Publish(new(true, count, _lifetimeMeanMs, _active, _maxMs));
+                    Publish(new(true, count, _lifetimeMeanMs, _active, _maxMs, _index));
                 else if (_histogramsLimited)
                     throw new InvalidOperationException("The runtime reached its metrics series limit. The observed request total is incomplete.");
                 else if (_hasSdkMeter)

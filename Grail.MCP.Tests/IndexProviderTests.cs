@@ -1,93 +1,118 @@
-using Grail.MCP.Indexing;
-using Microsoft.CodeAnalysis;
-using Microsoft.Extensions.Logging.Abstractions;
+using Grail.MCP.Control;
+using Grail.MCP.Indexing.CSharp;
+using Grail.MCP.Indexing.Refresh;
+using Grail.MCP.Indexing.Snapshots;
 
 namespace Grail.MCP.Tests;
 
 /// <summary>
-/// Checks how the shared index publishes one build result to waiting clients.
+/// Exercises the admission and publication boundary independently of file event timing.
 /// </summary>
 public class IndexProviderTests
 {
-    private static readonly IndexOptions Options = new("Library.slnx", TimeSpan.FromSeconds(5));
+    private readonly IndexProvider _provider = new(
+        new IndexOptions("Library.slnx", TimeSpan.FromSeconds(5)) { Debounce = TimeSpan.Zero }, TimeProvider.System);
 
     /// <summary>
-    /// Creates a provider around a test compilation loader.
+    /// Produces a candidate with an optional public declaration.
     /// </summary>
-    private static IndexProvider Create(Func<string, CancellationToken, Task<IReadOnlyList<Compilation>>> load) =>
-        new(Options, load, NullLogger<IndexProvider>.Instance);
+    private static IndexSnapshot Candidate(bool empty = false) => new("", default,
+        new LibraryIndex(empty ? [] : [TestSymbols.Type("Lib.Printer")]), 1, 1, 0, 0, TimeSpan.Zero);
 
     /// <summary>
-    /// Publishes the symbols loaded from the configured solution.
-    /// </summary>
-    [Fact]
-    public async Task GetIndexAsync_ReturnsTheIndexBuiltFromTheLoadedCompilations()
-    {
-        string? loadedPath = null;
-        var provider = Create((path, _) =>
-        {
-            loadedPath = path;
-            return Task.FromResult<IReadOnlyList<Compilation>>([TestCompilation.Create(("A.cs", "namespace Lib { public class Printer { } }"))]);
-        });
-
-        provider.Start(CancellationToken.None);
-        var index = await provider.GetIndexAsync(CancellationToken.None);
-
-        Assert.Equal("Library.slnx", loadedPath);
-        Assert.Equal("T:Lib.Printer", Assert.Single(index.Symbols).Id);
-    }
-
-    /// <summary>
-    /// Cancelling one waiter permits other clients to finish using the original build.
+    /// A disconnected caller does not cancel or restart the shared work.
     /// </summary>
     [Fact]
     public async Task CancelledClientLeavesTheOtherClientUsingTheSameBuild()
     {
-        var loads = 0;
-        var ready = new TaskCompletionSource<IReadOnlyList<Compilation>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var provider = Create((_, _) =>
-        {
-            Interlocked.Increment(ref loads);
-            return ready.Task;
-        });
-        provider.Start(CancellationToken.None);
-
+        var batch = await _provider.BeginAsync(TimeSpan.Zero, CancellationToken.None);
         using var disconnect = new CancellationTokenSource();
-        var first = provider.GetIndexAsync(disconnect.Token);
-        var second = provider.GetIndexAsync(CancellationToken.None);
+        var first = _provider.GetSnapshotAsync(disconnect.Token);
+        var second = _provider.GetSnapshotAsync(CancellationToken.None);
         disconnect.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-        ready.SetResult([TestCompilation.Create(("A.cs", "namespace Lib { public class Printer { } }"))]);
-        Assert.Same(await second, await provider.GetIndexAsync(CancellationToken.None));
-        Assert.Equal(1, loads);
+        Assert.True(_provider.Publish(batch.Generation, Candidate(), "Full"));
+        var snapshot = await second;
+        Assert.Same(snapshot, await _provider.GetSnapshotAsync(CancellationToken.None));
+        Assert.Equal("T:Lib.Printer", Assert.Single(snapshot.Index.Symbols).Id);
     }
 
     /// <summary>
-    /// Makes the original load error available to callers.
+    /// Coalesces duplicate events and prevents superseded builds from satisfying new requests.
     /// </summary>
     [Fact]
-    public async Task GetIndexAsync_ThrowsTheLoadFailure()
+    public async Task NewerGenerationWinsAndCanRemoveTheFinalSymbol()
     {
-        var provider = Create((_, _) => throw new InvalidOperationException("broken solution"));
+        _provider.Publish(0, Candidate(), "Full");
+        var old = await _provider.GetSnapshotAsync(CancellationToken.None);
+        _provider.Invalidate("A.cs", false);
+        _provider.Invalidate("A.cs", false);
+        var batch = await _provider.BeginAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.Single(batch.Paths);
+        Assert.False(batch.Full);
+        var waiting = _provider.GetSnapshotAsync(CancellationToken.None);
+        _provider.Invalidate("B.cs", true);
+        Assert.False(_provider.Publish(batch.Generation, Candidate(), "Incremental"));
+        Assert.False(waiting.IsCompleted);
+        var next = await _provider.BeginAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.True(next.Full);
+        Assert.Equal(2, next.Paths.Length);
+        Assert.True(_provider.Publish(next.Generation, Candidate(true), "Full"));
+        var current = await waiting;
+        Assert.Empty(current.Index.Symbols);
+        Assert.Single(old.Index.Symbols);
+        Assert.NotEqual(current.Revision, old.Revision);
+        Assert.EndsWith(":2", current.Revision);
+    }
 
-        provider.Start(CancellationToken.None);
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetIndexAsync(CancellationToken.None));
+    /// <summary>
+    /// Errors close admission while preserving the previous publication for diagnostics.
+    /// </summary>
+    [Fact]
+    public async Task FailureAndRecovery()
+    {
+        _provider.Fail(0, new InvalidOperationException("broken solution"));
+        Assert.Equal(IndexState.Failed, _provider.Status.State);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _provider.GetSnapshotAsync(CancellationToken.None));
         Assert.Equal("broken solution", error.Message);
+        _provider.Invalidate("Library.slnx", true);
+        var retry = await _provider.BeginAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
+        _provider.Publish(retry.Generation, Candidate(), "Full");
+        Assert.Null(_provider.Status.LastError);
+        _provider.Invalidate("A.cs", false);
+        var reload = await _provider.BeginAsync(TimeSpan.Zero, CancellationToken.None);
+        _provider.Fail(reload.Generation, new IOException("locked"));
+        Assert.True(_provider.Status.IsStale);
+        Assert.Equal(1, _provider.Status.SymbolCount);
+        await Assert.ThrowsAsync<IOException>(() => _provider.GetSnapshotAsync(CancellationToken.None));
     }
 
     /// <summary>
-    /// Reports an empty library as an indexing error.
+    /// Duplicate notifications keep the revision stable and do not complete a newer batch.
     /// </summary>
     [Fact]
-    public async Task GetIndexAsync_FailsWhenNoPublicSymbolsAreFound()
+    public async Task DuplicateEventsPreserveTheRevision()
     {
-        var provider = Create((_, _) =>
-            Task.FromResult<IReadOnlyList<Compilation>>([TestCompilation.Create(("A.cs", "namespace Lib { internal class Hidden { } }"))]));
+        _provider.Publish(0, Candidate(), "Full");
+        var snapshot = await _provider.GetSnapshotAsync(CancellationToken.None);
+        _provider.Invalidate("A.cs", false);
+        var first = await _provider.BeginAsync(TimeSpan.Zero, CancellationToken.None);
+        _provider.Invalidate("A.cs", false);
+        Assert.False(_provider.ConfirmUnchanged(first.Generation));
+        var next = await _provider.BeginAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.True(_provider.ConfirmUnchanged(next.Generation));
+        Assert.Same(snapshot, await _provider.GetSnapshotAsync(CancellationToken.None));
+    }
 
-        provider.Start(CancellationToken.None);
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetIndexAsync(CancellationToken.None));
-        Assert.Equal("No public symbols found in Library.slnx.", error.Message);
+    /// <summary>
+    /// Shutdown releases waiters and blocks late publication.
+    /// </summary>
+    [Fact]
+    public async Task StopCancelsWaiters()
+    {
+        var waiting = _provider.GetSnapshotAsync(CancellationToken.None);
+        _provider.Stop();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        Assert.False(_provider.Publish(0, Candidate(), "Full"));
     }
 }

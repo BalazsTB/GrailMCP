@@ -1,7 +1,10 @@
-using Grail.MCP.DataModels;
+using Grail.MCP.Indexing.Models;
 
-namespace Grail.MCP.Tools;
+namespace Grail.MCP.Tools.CSharp;
 
+/// <summary>
+/// An excerpt with its original path and inclusive line range.
+/// </summary>
 public sealed record SourceResult(
     string Id,
     string FilePath,
@@ -12,35 +15,33 @@ public sealed record SourceResult(
     IReadOnlyList<string>? OtherFiles,
     string Source);
 
-/// <summary>Reads the declaration source of a symbol for get_source.</summary>
+/// <summary>
+/// Reads the declaration source of a symbol for get_source.
+/// </summary>
 public static class SourceReader
 {
     public const int MaxLines = 400;
 
-    /// <summary>Returns a <see cref="SourceResult"/> or an <see cref="ErrorResult"/>.</summary>
+    /// <summary>
+    /// Returns a <see cref="SourceResult"/> or an <see cref="ErrorResult"/>.
+    /// </summary>
     public static object Read(LibrarySymbol symbol)
     {
         if (symbol.FilePath is null || symbol.StartLine is null || symbol.EndLine is null)
             return new ErrorResult($"No source location for {symbol.Id}.");
 
-        string[] lines;
-        try
-        {
-            lines = File.ReadAllLines(symbol.FilePath);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return new ErrorResult($"Cannot read {symbol.FilePath}: {ex.Message}");
-        }
+        if (symbol.Source is null)
+            return new ErrorResult($"Cannot read indexed source for {symbol.Id}.");
+        var lines = symbol.Source.Lines;
 
         var start = symbol.StartLine.Value;
-        var end = Math.Min(symbol.EndLine.Value, lines.Length);
-        if (start < 1 || start > end)
+        var end = symbol.EndLine.Value;
+        if (start < 1 || start > end || end > lines.Count)
             return new ErrorResult($"The source location of {symbol.Id} is outside {symbol.FilePath}.");
 
         var totalLines = end - start + 1;
         var truncated = totalLines > MaxLines;
-        var shown = lines.Skip(start - 1).Take(truncated ? MaxLines : totalLines);
+        var shown = Enumerable.Range(start - 1, Math.Min(totalLines, MaxLines)).Select(i => lines[i].ToString());
 
         return new SourceResult(
             symbol.Id,

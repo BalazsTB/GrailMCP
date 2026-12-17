@@ -23,6 +23,7 @@ bld/
 [Ll]og/
 [Ll]ogs/
 publish/
+/build/
 
 
 # .NET Core

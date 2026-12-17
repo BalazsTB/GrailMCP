@@ -1,4 +1,5 @@
 using Grail.MCP.Configuration;
+using Grail.MCP.Control;
 using Grail.MCP.Hosting;
 using Microsoft.AspNetCore.Connections;
 
@@ -12,7 +13,8 @@ try
         return 0;
     }
 
-    var solutionPath = ServerSettings.ReadSolutionPath();
+    var settings = ServerSettings.Load();
+    var solutionPath = settings.SolutionPath;
     var configError = ConfigValidator.Validate(solutionPath);
     if (configError is not null)
     {
@@ -20,7 +22,7 @@ try
         return 1;
     }
 
-    await using var app = LocalServer.Create(solutionPath!, LocalServer.Port);
+    await using var app = LocalServer.Create(solutionPath, LocalServer.Port, ControlChannel.Name, settings.NotesPath);
     await app.StartAsync();
     await app.WaitForShutdownAsync();
     return 0;

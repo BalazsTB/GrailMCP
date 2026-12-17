@@ -1,5 +1,5 @@
-using Grail.MCP.DataModels;
-using Grail.MCP.Indexing;
+using Grail.MCP.Indexing.Models;
+using Grail.MCP.Indexing.CSharp;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
