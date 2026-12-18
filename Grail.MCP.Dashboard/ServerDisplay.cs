@@ -119,11 +119,13 @@ internal sealed class ServerDisplay(Process server)
             tableWidth + columnGap + grail.Width <= width && grail.Height <= height);
         if (beside is not null)
         {
-            var top = Math.Max(0, (beside.Height - metrics.Rows.Count) / 2);
+            var offset = (beside.Height - metrics.Rows.Count) / 2;
+            var readings = new Padder(table, new Padding(0, Math.Max(0, offset), 0, 0));
+            var artwork = new Padder(beside.FrameAt(elapsed), new Padding(0, Math.Max(0, -offset), 0, 0));
             return new Grid()
                 .AddColumn(new GridColumn { Width = tableWidth, Padding = new Padding(0, 0, columnGap, 0) })
                 .AddColumn(new GridColumn { Width = beside.Width, Padding = new Padding(0) })
-                .AddRow(new Padder(table, new Padding(0, top, 0, 0)), beside.FrameAt(elapsed));
+                .AddRow(readings, artwork);
         }
 
         var tableHeight = Segment.SplitLines(table.Render(options, width)).Count;

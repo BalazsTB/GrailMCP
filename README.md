@@ -309,8 +309,12 @@ To print the list without opening the interactive dashboard, run
 Warning details travel on the local control pipe only. During a failed refresh,
 the viewer shows the last failure alongside the last published diagnostics.
 
-An ASCII grail spins while the live dashboard is connected. Metrics refresh once
-per second. The dashboard shows server uptime, completed
+While connected, the live dashboard shows a spinning gold Grail with three
+rubies. The falling lights run continuously, even when the index is idle.
+Check **Index state** for actual indexing activity. Narrow terminals use a
+compact design or hide the animation when space runs out.
+
+Metrics refresh once per second. The dashboard shows server uptime, completed
 requests, average request duration, CPU use, working-set memory, and thread count.
 The updated server also reports requests in progress and the longest request.
 Request durations include time spent waiting for the library index. The mean
