@@ -58,7 +58,8 @@ internal static class LocalServer
             builder.Services.AddSingleton<RequestDrain>();
             builder.Services.AddHostedService(sp => new ControlListener(controlPipeName,
                 sp.GetRequiredService<RequestMetrics>(), sp.GetRequiredService<RequestDrain>(),
-                sp.GetRequiredService<IHostApplicationLifetime>(), sp.GetRequiredService<ILogger<ControlListener>>()));
+                sp.GetRequiredService<IndexProvider>(), sp.GetRequiredService<IHostApplicationLifetime>(),
+                sp.GetRequiredService<ILogger<ControlListener>>()));
         }
         builder.Services.AddMcpServer(options =>
         {

@@ -12,7 +12,7 @@ public sealed class ServerSettingsTests : IDisposable
 {
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("grail-settings-");
     private string Settings => Path.Combine(_dir.FullName, "settings.json");
-    private string Project => Path.Combine(_dir.FullName, "Merlin.csproj");
+    private string Project => Path.Combine(_dir.FullName, "SampleLibrary.csproj");
 
     /// <summary>
     /// Creates a real project path for validation.
@@ -26,11 +26,11 @@ public sealed class ServerSettingsTests : IDisposable
     public void SavePreservesUnknownSettingsAndNormalizesNotes()
     {
         File.WriteAllText(Settings, """{ "base_library_solution":"old", "keep":{ "value":2 } }""");
-        Directory.CreateDirectory(Path.Combine(_dir.FullName, "Merlin notes"));
-        ServerSettings.Load(Settings).Save(Project, "Merlin notes");
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, "Project notes"));
+        ServerSettings.Load(Settings).Save(Project, "Project notes");
         var updated = ServerSettings.Load(Settings);
         Assert.Equal(Project, updated.SolutionPath);
-        Assert.Equal(Path.Combine(_dir.FullName, "Merlin notes"), updated.NotesPath);
+        Assert.Equal(Path.Combine(_dir.FullName, "Project notes"), updated.NotesPath);
         updated.Save(Project, "");
         Assert.Equal("", ServerSettings.Load(Settings).NotesPath);
         Assert.Equal(2, (int)JsonNode.Parse(File.ReadAllText(Settings))!["keep"]!["value"]!);
@@ -79,10 +79,9 @@ public sealed class ServerSettingsTests : IDisposable
         using var console = new TestConsole().Interactive();
         Select(console, 1);
         console.Input.PushTextWithEnter("missing-notes");
-        Select(console, 2);
-        Select(console, 1);
-        console.Input.PushKey(ConsoleKey.Enter);
-        Select(console, 3); // Cancel in the stopped menu.
+        console.Input.PushKey(ConsoleKey.S);
+        console.Input.PushKey(ConsoleKey.Delete);
+        console.Input.PushKey(ConsoleKey.Escape);
         var result = await SettingsEditor.EditAsync(ServerSettings.Load(Settings), false, console, CancellationToken.None);
         Assert.Equal(SettingsEditor.Result.Cancelled, result);
         Assert.Contains("Notes folder does not exist", console.Output);
@@ -90,7 +89,96 @@ public sealed class ServerSettingsTests : IDisposable
     }
 
     /// <summary>
-    /// Queues the arrow and enter keys for one selection prompt.
+    /// Browsing for a project replaces the path. Folder selections append without repeating an existing path.
+    /// </summary>
+    [Fact]
+    public async Task BrowserUsesDraftPathsAndKeepsDistinctFolders()
+    {
+        var other = Path.Combine(_dir.FullName, "Other.slnx");
+        File.WriteAllText(other, "");
+        var notes = _dir.CreateSubdirectory("[Notes]").FullName;
+        var more = _dir.CreateSubdirectory("More notes").FullName;
+        ServerSettings.Load(Settings).Save(Project, notes);
+        using var console = new TestConsole().Interactive().SupportsAnsi(true).Width(110);
+        var requests = new List<(bool Folder, string? Start)>();
+        var choices = new Queue<string?>([other, null, notes, more]);
+        console.Input.PushKey(ConsoleKey.B);
+        console.Input.PushKey(ConsoleKey.DownArrow);
+        console.Input.PushKey(ConsoleKey.B);
+        console.Input.PushKey(ConsoleKey.B);
+        console.Input.PushKey(ConsoleKey.B);
+        console.Input.PushKey(ConsoleKey.S);
+        var result = await SettingsEditor.EditAsync(ServerSettings.Load(Settings), true, console, CancellationToken.None,
+            (folder, start) =>
+            {
+                requests.Add((folder, start));
+                return Task.FromResult(choices.Dequeue());
+            });
+
+        Assert.Equal(SettingsEditor.Result.Saved, result);
+        Assert.Equal([(false, _dir.FullName), (true, notes), (true, notes), (true, notes)], requests);
+        var saved = ServerSettings.Load(Settings);
+        Assert.Equal(other, saved.SolutionPath);
+        Assert.Equal($"{notes};{more}", saved.NotesPath);
+        Assert.Contains("Up/Down", console.Output);
+        Assert.Contains("Browse", console.Output);
+        Assert.Contains("Browse adds a folder", console.Output);
+        Assert.Contains("[Notes]", console.Output);
+    }
+
+    /// <summary>
+    /// Quoted paths, relative folders and shortcut letters are ordinary input while editing.
+    /// </summary>
+    [Fact]
+    public async Task TypingPathsAndClearingNotesPreservesTheProject()
+    {
+        ServerSettings.Load(Settings).Save(Project, "");
+        var solution = Path.Combine(_dir.FullName, "Build [test].sln");
+        File.WriteAllText(solution, "");
+        var notes = _dir.CreateSubdirectory("Quick start").FullName;
+        using var console = new TestConsole().Interactive();
+        console.Input.PushKey(ConsoleKey.Enter);
+        console.Input.PushTextWithEnter($"\"{solution}\"");
+        Select(console, 1);
+        console.Input.PushTextWithEnter("\"Quick start\"");
+        console.Input.PushKey(ConsoleKey.S);
+        var result = await SettingsEditor.EditAsync(ServerSettings.Load(Settings), false, console, CancellationToken.None);
+        Assert.Equal(SettingsEditor.Result.Saved, result);
+        Assert.Equal(solution, ServerSettings.Load(Settings).SolutionPath);
+        Assert.Equal(notes, ServerSettings.Load(Settings).NotesPath);
+
+        console.Input.PushKey(ConsoleKey.Enter);
+        console.Input.PushText("discard");
+        console.Input.PushKey(ConsoleKey.Escape);
+        console.Input.PushKey(ConsoleKey.DownArrow);
+        console.Input.PushKey(ConsoleKey.Delete);
+        console.Input.PushKey(ConsoleKey.S);
+        await SettingsEditor.EditAsync(ServerSettings.Load(Settings), false, console, CancellationToken.None);
+        Assert.Equal(solution, ServerSettings.Load(Settings).SolutionPath);
+        Assert.Empty(ServerSettings.Load(Settings).NotesPath);
+    }
+
+    /// <summary>
+    /// Closing either picker or abandoning settings never changes the saved values.
+    /// </summary>
+    [Fact]
+    public async Task CancelPreservesSettingsAfterBrowsing()
+    {
+        ServerSettings.Load(Settings).Save(Project, "");
+        var original = File.ReadAllBytes(Settings);
+        using var console = new TestConsole().Interactive();
+        console.Input.PushKey(ConsoleKey.B);
+        console.Input.PushKey(ConsoleKey.DownArrow);
+        console.Input.PushKey(ConsoleKey.B);
+        console.Input.PushKey(ConsoleKey.Escape);
+        var result = await SettingsEditor.EditAsync(ServerSettings.Load(Settings), true, console, CancellationToken.None,
+            (folder, _) => Task.FromResult(folder ? _dir.FullName : null));
+        Assert.Equal(SettingsEditor.Result.Cancelled, result);
+        Assert.Equal(original, File.ReadAllBytes(Settings));
+    }
+
+    /// <summary>
+    /// Queues the arrow and enter keys for one selection.
     /// </summary>
     private static void Select(TestConsole console, int down)
     {

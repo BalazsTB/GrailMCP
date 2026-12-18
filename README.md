@@ -88,8 +88,8 @@ one so both can be indexed. Hidden, linked, `bin` and `obj` entries are excluded
 
 Markdown changes refresh automatically without rebuilding C#. The server publishes
 the content, search results and code links together. Check `get_index_status()`
-or the dashboard for document, section, link and warning counts. The server logs
-identify invalid documents, conflicting IDs and unresolved links. Correcting a
+or the dashboard for document, section, link and warning counts. Press **W** on
+the dashboard to inspect invalid documents, conflicting IDs and unresolved links. Correcting a
 file triggers another refresh. A broken symbol link leaves its document readable.
 An invalid document is excluded until corrected.
 
@@ -259,9 +259,10 @@ dotnet run --project Grail.MCP.Dashboard -c Release
 |---|---|
 | **S** | Start the installed Grail.MCP Windows task and attach when the server is listening. |
 | **X** | Start the published `Grail.MCP.exe` directly under your Windows account and attach. |
+| **W** | View warnings and errors for the most recently published index. |
 | **T** | Stop admitting requests, finish active responses, and return to the stopped panel. |
 | **R** | Restart using the method this dashboard used to start the running server. When attaching to a server started elsewhere, choose the executable or the task before shutdown. |
-| **E** | Edit the Merlin project or solution and optional notes folders. |
+| **E** | Edit the project or solution and optional notes folders. |
 | **Q** | Close the dashboard. The server continues running. |
 
 In a repository checkout, **X** runs `publish\Grail.MCP\Grail.MCP.exe` with the
@@ -273,9 +274,40 @@ uses the same launch method as **R**.
 The server accepts control commands through a local named pipe restricted to its
 Windows account. This also works for a manually launched server. While stopped,
 you can save settings for the next start. While running, choose **Save for next
-start** or **Save and restart now**. The editor accepts semicolon-separated notes
-folders and resolves relative notes paths against the project or solution folder.
-This build stores those paths for configuration and indexes C# source.
+start** or **Save and restart now**.
+
+### Settings
+
+Press **E**, then use **Up/Down** to select the project or the notes folders.
+Press **B** to browse for a `.csproj`, `.sln` or `.slnx` file, or to add a notes
+folder. Repeat **B** to add more folders. **Del** clears the notes list.
+
+Press **Enter** on a path to type or paste a replacement. Separate multiple
+notes folders with semicolons. Relative folders resolve from the project or
+solution directory. **Enter** applies the edit to the draft and **Esc** undoes
+the current edit. From the menu, **S** saves for the next start and **Esc**
+discards the draft. To restart immediately, select **Save and restart now**
+and press **Enter**.
+
+### Dashboard readings
+
+The dashboard groups readings into **Index**, **C# library**, **Documentation**,
+**Requests** and **Server**. The warning count in Index includes the documentation warnings.
+
+### Warning viewer
+
+Press **W** while connected to see the first page and its selected issue.
+Use **Up/Down** to select an issue, **PgUp/PgDn** or **Left/Right** to change
+pages, and **Home/End** to jump to the first or last issue. The detail
+panel shows the file, location and diagnostic code when available, the reason and
+a suggested fix. **R** refreshes the list inside the viewer. **Esc** returns to
+the dashboard. If the index changes while paging, the list returns to the first
+page of the new revision.
+
+To print the list without opening the interactive dashboard, run
+`./publish/Grail.MCP.Dashboard/Grail.MCP.Dashboard.exe --warnings`.
+Warning details travel on the local control pipe only. During a failed refresh,
+the viewer shows the last failure alongside the last published diagnostics.
 
 An ASCII grail spins while the live dashboard is connected. Metrics refresh once
 per second. The dashboard shows server uptime, completed

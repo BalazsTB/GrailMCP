@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Grail.MCP.Control;
 using Grail.MCP.Documentation.Indexing;
 using Grail.MCP.Indexing.CSharp;
 using Grail.MCP.Indexing.Models;
@@ -21,7 +22,7 @@ public sealed class IndexSnapshotBuilder(IndexOptions options, SolutionLoader lo
     /// <summary>
     /// Reusable output of one selected project.
     /// </summary>
-    private sealed record ProjectSymbols(ProjectAnalysis Analysis, int Errors, int Warnings);
+    private sealed record ProjectSymbols(ProjectAnalysis Analysis, IndexIssue[] Issues);
 
     /// <summary>
     /// Builder state replaced as a unit only after a successful publication.
@@ -186,13 +187,33 @@ public sealed class IndexSnapshotBuilder(IndexOptions options, SolutionLoader lo
                 ? enabled : compilation.ReferencedAssemblyNames.Any(a => a.Name is "xunit.core" or "xunit.v3.core"
                     or "nunit.framework" or "Microsoft.VisualStudio.TestPlatform.TestFramework");
             var analysis = new RelationshipExtractor(identity, project.Name, test, token).Extract(compilation);
-            graph.Projects[id] = new(analysis,
-                diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error),
-                diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning));
+            graph.Projects[id] = new(analysis, diagnostics
+                .Where(d => d.Severity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error)
+                .Select(d => Describe(d, project.FilePath)).ToArray());
         }
         graph.ExtractionMs = extraction.Elapsed.TotalMilliseconds;
         var failure = graph.Workspace.Diagnostics.FirstOrDefault(d => d.Kind == WorkspaceDiagnosticKind.Failure);
         if (failure is not null) throw new InvalidOperationException(failure.Message);
+    }
+
+    /// <summary>
+    /// Copies diagnostic text and its physical source coordinates without retaining compiler objects.
+    /// </summary>
+    private static IndexIssue Describe(Diagnostic diagnostic, string? project)
+    {
+        var location = diagnostic.Location;
+        var span = location.GetLineSpan();
+        var source = location.IsInSource && span.IsValid;
+        var suggestion = diagnostic.Id switch
+        {
+            "CS0246" or "CS0234" => "Check the namespace and project or package references.",
+            "CS0108" or "CS0114" => "Check whether the member should override or intentionally hide the inherited member.",
+            "CS8632" => "Check the nullable annotations setting for this file or project.",
+            _ => $"Review {diagnostic.Id} in the project build output and correct the declaration or project settings."
+        };
+        return new("C#", diagnostic.GetMessage(), source ? span.Path : project,
+            source ? span.StartLinePosition.Line + 1 : null, source ? span.StartLinePosition.Character + 1 : null,
+            diagnostic.Id, suggestion, diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
     /// <summary>
@@ -203,10 +224,20 @@ public sealed class IndexSnapshotBuilder(IndexOptions options, SolutionLoader lo
         var index = graph.Code ??= new LibraryIndex(graph.Selected.Select(id => graph.Projects[id].Analysis).ToArray());
         var docs = DocumentationIndexBuilder.Build(graph.Files, index.ResolveDocumentationLink, token, _current?.Documentation);
         graph.Documentation = docs;
+        var issues = docs.Warnings.Select(w => new IndexIssue("Documentation", w.Message, w.Path, Suggestion: w.Suggestion))
+            .Concat(graph.Workspace.Diagnostics.Select(d => new IndexIssue("Workspace", d.Message, options.SolutionPath,
+                Suggestion: "Check project loading, restore dependencies and rebuild the solution.")))
+            .Concat(graph.Projects.Values.SelectMany(p => p.Issues))
+            .OrderByDescending(i => i.IsError).ThenBy(i => i.Source, StringComparer.Ordinal)
+            .ThenBy(i => i.File, StringComparer.Ordinal).ThenBy(i => i.Line).ThenBy(i => i.Column)
+            .ThenBy(i => i.Message, StringComparer.Ordinal).ToArray();
+        var errors = issues.Count(i => i.IsError);
         var snapshot = new IndexSnapshot("", default, index, graph.Selected.Length,
             graph.Selected.Sum(id => graph.Solution.GetProject(id)!.DocumentIds.Count),
-            graph.Workspace.Diagnostics.Count + graph.Projects.Values.Sum(p => p.Warnings) + docs.Warnings.Length,
-            graph.Projects.Values.Sum(p => p.Errors), timer.Elapsed, graph.ExtractionMs) { Documentation = docs };
+            issues.Length - errors, errors, timer.Elapsed, graph.ExtractionMs)
+        {
+            Documentation = docs, Issues = [.. issues]
+        };
         token.ThrowIfCancellationRequested();
         if (!provider.Publish(generation, snapshot, kind)) return false;
         _current = graph;

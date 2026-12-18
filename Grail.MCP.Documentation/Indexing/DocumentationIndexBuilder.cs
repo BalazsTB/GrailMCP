@@ -14,7 +14,7 @@ public static class DocumentationIndexBuilder
     public static DocumentationIndex Build(DocumentationFiles files, Func<string, string?> resolve,
         CancellationToken token, DocumentationIndex? previous = null)
     {
-        var warnings = files.Files.Values.Select(input => input.Warning).OfType<string>().ToList();
+        var warnings = files.Files.Values.Select(input => input.Warning).OfType<DocumentationWarning>().ToList();
         var documents = new List<DocumentationEntry>();
         var links = new List<DocumentationLink>();
         var unresolved = 0;
@@ -24,7 +24,8 @@ public static class DocumentationIndexBuilder
             token.ThrowIfCancellationRequested();
             if (group.Count() != 1)
             {
-                warnings.Add($"Duplicate documentation ID {group.Key}: {string.Join(", ", group.Select(p => p.Key))}");
+                warnings.Add(new(string.Join(", ", group.Select(p => p.Key).Order(StringComparer.Ordinal)),
+                    $"Duplicate documentation ID {group.Key}.", "Rename one file or change its relative folder."));
                 continue;
             }
             var entry = group.First().Value.Entry!;
@@ -35,7 +36,8 @@ public static class DocumentationIndexBuilder
                 else
                 {
                     unresolved++;
-                    warnings.Add($"Missing or ambiguous C# link in {entry.Id}: {reference}");
+                    warnings.Add(new(group.First().Key, $"Missing or ambiguous C# link: {reference}",
+                        "Check the symbols list. Use an exact, project-qualified ID from get_symbol for ambiguous links."));
                 }
             }
         }

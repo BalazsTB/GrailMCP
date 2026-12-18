@@ -19,7 +19,7 @@ public class SolutionLoaderTests
         using var workspace = new AdhocWorkspace();
         var library32 = AddProject(workspace, "Library32", "Example.Library", Platform.X86);
         var library64 = AddProject(workspace, "Library64", "Example.Library", Platform.X64);
-        var tools = AddProject(workspace, "Tools", "Labman.Tools", Platform.AnyCpu);
+        var tools = AddProject(workspace, "Tools", "Example.Tools", Platform.AnyCpu);
 
         var selected = _loader.SelectProjects([library32, library64, tools]);
 

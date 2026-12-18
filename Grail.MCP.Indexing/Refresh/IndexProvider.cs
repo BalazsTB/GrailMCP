@@ -66,6 +66,21 @@ public sealed class IndexProvider(IndexOptions options, TimeProvider clock) : II
     }
 
     /// <summary>
+    /// Returns one local dashboard page without waiting for a build or changing admission state.
+    /// </summary>
+    public WarningPage GetWarnings(int offset)
+    {
+        lock (_gate)
+        {
+            var issues = _snapshot?.Issues ?? [];
+            if (offset < 0 || offset >= issues.Length) offset = 0;
+            var count = Math.Min(WarningPage.Size, issues.Length - offset);
+            return new(_snapshot?.Revision, _status.State, offset, issues.Length,
+                issues.AsSpan(offset, count).ToArray(), _status.LastError);
+        }
+    }
+
+    /// <summary>
     /// Closes admission immediately. A full reload request persists across superseded attempts.
     /// </summary>
     internal void Invalidate(string path, bool full)

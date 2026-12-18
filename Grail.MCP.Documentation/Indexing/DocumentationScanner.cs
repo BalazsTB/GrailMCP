@@ -19,7 +19,7 @@ public sealed class DocumentationFiles
     /// <summary>
     /// Retains only a fingerprint and immutable parse result, never an open file.
     /// </summary>
-    internal sealed record Input(string? Hash, DocumentationEntry? Entry, string? Warning);
+    internal sealed record Input(string? Hash, DocumentationEntry? Entry, DocumentationWarning? Warning);
 
     /// <summary>
     /// Freezes the inputs of one scan.
@@ -67,7 +67,8 @@ public sealed class DocumentationScanner(DocumentationOptions options)
                 if (!SafePath(root, root))
                 {
                     seen.Add(root);
-                    files[root] = new(null, null, $"Unavailable or linked documentation root: {root}");
+                    files[root] = new(null, null, new(root, "Unavailable or linked documentation root.",
+                        "Choose an existing, readable directory without links in Settings."));
                     continue;
                 }
                 var pending = new Stack<string>();
@@ -92,7 +93,8 @@ public sealed class DocumentationScanner(DocumentationOptions options)
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         seen.Add(folder);
-                        files[folder] = new(null, null, $"Cannot enumerate documentation folder: {folder}");
+                        files[folder] = new(null, null, new(folder, "Cannot enumerate documentation folder.",
+                            "Check the directory and its read permissions."));
                     }
                 }
             }
@@ -117,7 +119,7 @@ public sealed class DocumentationScanner(DocumentationOptions options)
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                 or YamlDotNet.Core.YamlException or ArgumentException or FormatException)
             {
-                files[path] = new(hash, null, $"{path}: {ex.Message}");
+                files[path] = new(hash, null, DocumentationWarning.FromException(path, ex));
             }
         }
     }

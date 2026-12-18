@@ -66,6 +66,9 @@ internal sealed class ControlPanel : IDisposable
                     case ConsoleKey.R:
                         await RestartAsync(token);
                         break;
+                    case ConsoleKey.W:
+                        await WarningViewer.ShowAsync(_channel, AnsiConsole.Console, token);
+                        break;
                     case ConsoleKey.E:
                         var choice = await SettingsEditor.EditAsync(ServerSettings.Load(), _status is { Stopping: false },
                             AnsiConsole.Console, token);
@@ -120,6 +123,7 @@ internal sealed class ControlPanel : IDisposable
         await RefreshAsync(token);
         return await AnsiConsole.Live(Frame()).AutoClear(true).StartAsync(async live =>
         {
+            live.Refresh();
             var lastSample = Stopwatch.GetTimestamp();
             while (true)
             {
@@ -128,7 +132,7 @@ internal sealed class ControlPanel : IDisposable
                     var key = Console.ReadKey(intercept: true).Key;
                     if (key is ConsoleKey.Q or ConsoleKey.Escape or ConsoleKey.E ||
                         (key is ConsoleKey.S or ConsoleKey.X && _canStart) ||
-                        (key is ConsoleKey.T or ConsoleKey.R && _status is { Stopping: false })) return key;
+                        (key is ConsoleKey.T or ConsoleKey.R or ConsoleKey.W && _status is { Stopping: false })) return key;
                 }
                 await Task.Delay(SpinningGrail.FrameInterval, token);
                 var sample = Stopwatch.GetElapsedTime(lastSample) >= TimeSpan.FromSeconds(1);
@@ -184,14 +188,16 @@ internal sealed class ControlPanel : IDisposable
     /// </summary>
     private IRenderable Frame()
     {
-        var shortcuts = _canStart ? "[cyan]S[/] Start task    [cyan]X[/] Start EXE    " :
-            _status is { Stopping: false } ? "[cyan]T[/] Stop    [cyan]R[/] Restart    " : "";
+        var shortcuts = new KeyHints();
+        if (_canStart) shortcuts.Add("S", "Start task").Add("X", "Start EXE");
+        else if (_status is { Stopping: false })
+            shortcuts.Add("W", "Warnings").Add("T", "Stop").Add("R", "Restart");
         var body = _display is not null && _metrics is not null
             ? _display.Render(_metrics, _animation.Elapsed, _notice is null ? 2 : 3)
             : new Panel(new Text(_state)).Header("[bold cyan]Grail.MCP[/]").RoundedBorder();
         var rows = new List<IRenderable> { body };
         if (_status is not null) rows.Add(new Text(_state));
-        rows.Add(new Markup(shortcuts + "[cyan]E[/] Settings    [cyan]Q[/] Quit"));
+        rows.Add(shortcuts.Add("E", "Settings").Add("Q", "Quit").Render());
         if (_notice is not null) rows.Add(new Text(_notice));
         return new Rows(rows);
     }

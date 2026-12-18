@@ -45,7 +45,7 @@ internal sealed class ServerController(ControlChannel channel, Func<bool> startT
                 {
                     child ??= ServerExecutable.Start(executable);
                     if (child.HasExited && child.ExitCode != 0)
-                        throw new InvalidOperationException($"Grail.MCP.exe exited with code {child.ExitCode} during startup. Check the saved Merlin project path.");
+                        throw new InvalidOperationException($"Grail.MCP.exe exited with code {child.ExitCode} during startup. Check the saved project or solution path.");
                 }
                 else if (status is null && !taskLaunched)
                 {

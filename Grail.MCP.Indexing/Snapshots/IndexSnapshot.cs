@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using Grail.MCP.Control;
 using Grail.MCP.Documentation.Indexing;
 using Grail.MCP.Indexing.CSharp;
 
@@ -10,5 +12,6 @@ public sealed record IndexSnapshot(string Revision, DateTimeOffset CreatedAtUtc,
     int ProjectCount, int DocumentCount, int WarningCount, int ErrorCount, TimeSpan BuildDuration, double ExtractionMs = 0)
 {
     public DocumentationIndex Documentation { get; init; } = DocumentationIndex.Empty;
+    public ImmutableArray<IndexIssue> Issues { get; init; } = [];
     public bool HasWarnings => WarningCount > 0 || ErrorCount > 0;
 }

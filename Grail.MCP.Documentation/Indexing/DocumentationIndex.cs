@@ -14,7 +14,7 @@ public sealed class DocumentationIndex
     public static DocumentationIndex Empty { get; } = new([], [], 0, [], CancellationToken.None);
     public FrozenDictionary<string, DocumentationEntry> Documents { get; }
     public DocumentationSearch Search { get; }
-    public ImmutableArray<string> Warnings { get; }
+    public ImmutableArray<DocumentationWarning> Warnings { get; }
     public int HardwareCount { get; }
     public int SectionCount { get; }
     public int LinkCount { get; }
@@ -26,11 +26,11 @@ public sealed class DocumentationIndex
     /// Freezes resolved links and section search for a single publication.
     /// </summary>
     internal DocumentationIndex(List<DocumentationEntry> documents, DocumentationLink[] links,
-        int unresolved, List<string> warnings, CancellationToken token, DocumentationIndex? previous = null)
+        int unresolved, List<DocumentationWarning> warnings, CancellationToken token, DocumentationIndex? previous = null)
     {
         Documents = documents.ToFrozenDictionary(doc => doc.Id, StringComparer.OrdinalIgnoreCase);
         Search = new(documents, token, previous?.Search);
-        Warnings = [.. warnings.Order(StringComparer.Ordinal)];
+        Warnings = [.. warnings.OrderBy(w => w.Path, StringComparer.Ordinal).ThenBy(w => w.Message, StringComparer.Ordinal)];
         HardwareCount = documents.Count(doc => doc.Metadata is HardwareMetadata);
         SectionCount = documents.Sum(doc => doc.Sections.Length);
         LinkCount = links.Length;

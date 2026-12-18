@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.IO.Pipes;
+using Grail.MCP.Control;
+using Grail.MCP.Indexing.Refresh;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
@@ -9,7 +12,7 @@ namespace Grail.MCP.Hosting;
 /// <summary>
 /// Serves local status and graceful shutdown for this process, including manual launches.
 /// </summary>
-internal sealed class ControlListener(string name, RequestMetrics metrics, RequestDrain drain,
+internal sealed class ControlListener(string name, RequestMetrics metrics, RequestDrain drain, IndexProvider index,
     IHostApplicationLifetime lifetime, ILogger<ControlListener> logger) : BackgroundService
 {
     private readonly Guid _instance = Guid.NewGuid();
@@ -47,12 +50,19 @@ internal sealed class ControlListener(string name, RequestMetrics metrics, Reque
     {
         var command = new byte[16];
         await pipe.ReadExactlyAsync(command, token);
-        var stop = new Guid(command) == _instance;
+        var operation = new Guid(command);
+        var stop = operation == _instance;
         try
         {
-            var status = metrics.Snapshot(_instance, stop || drain.Stopping);
+            string reply;
+            if (operation == ControlChannel.WarningsCommand)
+            {
+                await pipe.ReadExactlyAsync(command.AsMemory(0, sizeof(int)), token);
+                reply = JsonSerializer.Serialize(index.GetWarnings(BinaryPrimitives.ReadInt32LittleEndian(command)));
+            }
+            else reply = JsonSerializer.Serialize(metrics.Snapshot(_instance, stop || drain.Stopping));
             using var writer = new StreamWriter(pipe, leaveOpen: true);
-            await writer.WriteLineAsync(JsonSerializer.Serialize(status).AsMemory(), token);
+            await writer.WriteLineAsync(reply.AsMemory(), token);
             await writer.FlushAsync(token);
             // DisconnectNamedPipe discards unread bytes. Wait for the client to consume this reply.
             await pipe.ReadExactlyAsync(command.AsMemory(0, 1), token);

@@ -60,7 +60,11 @@ public class HttpEndToEndTests
             // Three handshakes, nine tool calls and one tools/list request.
             Assert.Matches(@"Completed requests \(since startup\)\s+13\b", snapshot);
             Assert.Matches(@"Average request duration\s+[\d.,]+ ms", snapshot);
-            Assert.Matches(@"Requests in progress\s+0\b", snapshot);
+            Assert.Contains("0 in progress", snapshot);
+            Assert.Contains("C# LIBRARY", snapshot);
+            Assert.Contains("DOCUMENTATION", snapshot);
+            Assert.Contains("REQUESTS", snapshot);
+            Assert.Contains("SERVER", snapshot);
             Assert.Contains("Index state", snapshot);
             Assert.Contains("Ready", snapshot);
             Assert.DoesNotContain("@@", snapshot);
